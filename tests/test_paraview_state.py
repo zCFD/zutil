@@ -298,6 +298,14 @@ class TestPathExtraction:
         finally:
             os.chdir(original_cwd)
 
+    def test_interface_surface_paths(self, tmp_path: Path, monkeypatch):
+        control = _setup_single_case(
+            tmp_path, surface_types=["periodic", "overset", "sliding"]
+        )
+        monkeypatch.chdir(tmp_path)
+        surfaces = _get_surface_paths(_collect_cases(control)[0])
+        assert set(surfaces) == {"periodic", "overset", "sliding"}
+
     def test_no_ghost_paths_for_missing_surfaces(self, tmp_path: Path):
         """zCFD_Result initialises boundary paths to Path() — ensure these
         are not returned as valid surface paths."""
@@ -318,8 +326,7 @@ class TestPathExtraction:
             os.chdir(original_cwd)
 
     def test_overset_surfaces_detected(self, tmp_path: Path):
-        """Overset boundary files must be detected despite the naming
-        inconsistency in zCFD_Result (_overset_path vs _overset_boundary_path)."""
+        """Each overset model's interface surface is detected."""
         control = _setup_overset_case(tmp_path)
         original_cwd = os.getcwd()
         try:

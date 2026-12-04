@@ -10,6 +10,7 @@ import math
 from typing import Literal, Union, Optional, List, Annotated
 from zutil.validate.schemas.base_types import Connects, ModelWide, zCFD_Field
 from .base_types import (
+    MESH_IN_METRES,
     SET,
     UNSET,
     Advises,
@@ -30,6 +31,7 @@ from .base_types import (
 )
 from . import fsi_schemas as fsi_sch
 from .union_tags import literal_of
+from ..validation_utils import normalise_key
 
 wall_kind_types = Literal["slip", "no slip", "wall function", "most"]
 
@@ -91,7 +93,10 @@ class SpongeLayerDampingModel(BaseModel):
     distance: float = zCFD_Field(
         ...,
         title="Distance",
-        description="Depth of the sponge layer, measured into the domain from the farfield boundaries.",
+        description=(
+            "Depth of the sponge layer, measured into the domain from the farfield "
+            f"boundaries. {MESH_IN_METRES}"
+        ),
         units="m",
     )
     damping_factor: float = zCFD_Field(
@@ -132,13 +137,18 @@ class RoughnessModel(BaseModel):
         ge=0,
         allow_inf_nan=False,
         title="Scalar",
-        description="Uniform roughness over the wall, as the measure 'type' names.",
+        description=(
+            f"Uniform roughness over the wall, as the measure 'type' names. {MESH_IN_METRES}"
+        ),
         units="m",
     )
     field: Optional[RoughnessMap] = zCFD_Field(
         default=None,
         title="Field",
-        description="VTP file with a point array named 'Roughness'; each wall face takes the nearest point's value.",
+        description=(
+            "VTP file with a point array named 'Roughness', in metres; each wall face "
+            f"takes the nearest point's value. {MESH_IN_METRES}"
+        ),
     )
 
     thermal_model: ConditionalDefault[
@@ -226,14 +236,16 @@ class MostWallOptions(BaseModel):
         ...,
         gt=0.0,
         title="Roughness Length",
-        description="Aerodynamic roughness length z0",
+        description=f"Aerodynamic roughness length z0. {MESH_IN_METRES}",
         units="m",
     )
     heat_roughness_length: Optional[float] = zCFD_Field(
         default=None,
         gt=0.0,
         title="Heat Roughness Length",
-        description="Thermal roughness length z0h; defaults to roughness_length",
+        description=(
+            f"Thermal roughness length z0h; defaults to roughness_length. {MESH_IN_METRES}"
+        ),
         units="m",
         advanced=True,
     )
@@ -286,13 +298,22 @@ class MostWallOptions(BaseModel):
 
 
 _WALL_FUNCTION = When({"<self>.kind": "wall function"})
+_INCOMPRESSIBLE = When({"solver.solver_settings.type": ("incompressible",)})
 
 
 class WallBoundary(BoundaryConditionBase):
     """Wall boundary condition."""
 
     type: Literal["wall"] = "wall"
-    kind: wall_kind_types = zCFD_Field(
+    kind: ConditionalChoice[
+        wall_kind_types,
+        {
+            "most": (
+                _INCOMPRESSIBLE,
+                "a compressible wall is kind 'slip', 'no slip' or 'wall function'",
+            )
+        },
+    ] = zCFD_Field(
         default="no slip",
         title="Kind",
         description="Wall model applied on these zones.",
@@ -407,8 +428,8 @@ class OversetConnection(BaseModel):
     @classmethod
     def normalise_model_to_list(cls, v):
         if isinstance(v, str):
-            return [v]
-        return v
+            v = [v]
+        return [normalise_key(m) for m in v] if isinstance(v, list) else v
 
 
 class OversetInterface(BoundaryConditionBase):
@@ -501,6 +522,11 @@ class SlidingConnection(BaseModel):
         title="Boundary",
         description="Boundary on that model that forms the other side of this interface.",
     )
+
+    @field_validator("model", mode="before")
+    @classmethod
+    def spell_model_as_its_key(cls, v):
+        return normalise_key(v)
 
 
 class SlidingInterface(BoundaryConditionBase):
@@ -758,6 +784,37 @@ _TARGET_NEEDS_COMPRESSIBLE = Advises(
 )
 
 
+class SyntheticTurbulence(BaseModel):
+    """Synthetic turbulence added to the inflow faces of a farfield boundary."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    wall_normal: NormalisedVector3d = zCFD_Field(
+        ...,
+        title="Wall Normal",
+        description=(
+            "Direction away from the wall of the incoming boundary layer. The "
+            "shear stress of the fluctuations, -u'v' = 0.3 k, acts in the plane of "
+            "this direction and the inflow direction."
+        ),
+    )
+    seed: int = zCFD_Field(
+        default=0,
+        ge=0,
+        title="Seed",
+        description="Seed of the random modes; a different seed gives a different realisation of the same statistics.",
+        advanced=True,
+    )
+
+
+_STG_NEEDS_UNSTEADY = Advises(
+    When({"solver.time_settings.type": (UNSET, "steady")}),
+    "Boundary '{owner}' has 'synthetic_turbulence', but this run is steady: the "
+    "fluctuations are generated only in an unsteady run, so the inflow keeps its "
+    "mean profile.",
+)
+
+
 class FarfieldBoundary(BoundaryConditionBase):
     """Farfield boundary condition."""
 
@@ -802,12 +859,36 @@ class FarfieldBoundary(BoundaryConditionBase):
             "turning its angle of attack."
         ),
     )
+    synthetic_turbulence: Annotated[
+        Optional[SyntheticTurbulence], _STG_NEEDS_UNSTEADY
+    ] = zCFD_Field(
+        default=None,
+        title="Synthetic Turbulence",
+        description=(
+            "Adds turbulent velocity fluctuations to the inflow, generated by the "
+            "Shur-Spalart-Strelets-Travin synthetic turbulence generator from the "
+            "condition's k and eddy viscosity (its 'TI' and 'EddyViscosity' profile "
+            "arrays when it has a field profile). Use kind 'pressure', which imposes "
+            "the inflow velocity; 'riemann' passes only part of the streamwise "
+            "fluctuation."
+        ),
+    )
 
 
 _WITH_REFERENCE = When({"<self>.reference": SET})
-_INCOMPRESSIBLE = When({"solver.solver_settings.type": ("incompressible",)})
+_COMPRESSIBLE = When({"solver.solver_settings.type": ("compressible",)})
 
 RatioToReference = ConditionalOptional[float, _WITH_REFERENCE]
+
+MassFlowRatio = ConditionalOptional[
+    float,
+    When(
+        {
+            "<self>.reference": SET,
+            "solver.solver_settings.type": ("compressible",),
+        }
+    ),
+]
 
 
 MassFlowRate = Annotated[
@@ -821,6 +902,7 @@ MassFlowRate = Annotated[
             }
         )
     ),
+    RequiredWhen(_INCOMPRESSIBLE),
 ]
 
 
@@ -846,21 +928,23 @@ class InflowBoundaryBase(BoundaryConditionBase):
 class PressureInflowBoundary(InflowBoundaryBase):
     """Pressure-based inflow boundary condition."""
 
-    kind: Literal["pressure"] = zCFD_Field(
+    kind: ConditionalChoice[
+        Literal["pressure"],
+        {
+            "pressure": (
+                _COMPRESSIBLE,
+                "an incompressible inflow is kind 'default' or 'massflow'",
+            )
+        },
+    ] = zCFD_Field(
         default="pressure",
         title="Kind",
         description="How the inflow state is set.",
         options={
-            "pressure": "Velocity and density are derived from a total pressure ratio and a total temperature ratio relative to 'reference'.",
+            "pressure": "Compressible solver only: velocity and density are derived from a total pressure ratio and a total temperature ratio relative to 'reference'.",
         },
     )
 
-    static_pressure_ratio: RatioToReference = zCFD_Field(
-        default=None,
-        title="Static Pressure Ratio",
-        description="Inlet static pressure as a ratio of the reference static pressure.",
-        advanced=True,
-    )
     total_pressure_ratio: float = zCFD_Field(
         default=1.0,
         title="Total Pressure Ratio",
@@ -911,6 +995,18 @@ class DefaultInflowBoundary(InflowBoundaryBase):
             "default": "Incompressible solver only: the inflow state is taken directly from the reference condition.",
         },
     )
+    synthetic_turbulence: Annotated[
+        Optional[SyntheticTurbulence], _STG_NEEDS_UNSTEADY
+    ] = zCFD_Field(
+        default=None,
+        title="Synthetic Turbulence",
+        description=(
+            "Adds turbulent velocity fluctuations to the inflow, generated by the "
+            "Shur-Spalart-Strelets-Travin synthetic turbulence generator from the "
+            "reference condition's k and eddy viscosity (its 'TI' and 'EddyViscosity' "
+            "profile arrays when it has a field profile)."
+        ),
+    )
 
 
 class MassFlowInflowBoundary(InflowBoundaryBase):
@@ -921,7 +1017,7 @@ class MassFlowInflowBoundary(InflowBoundaryBase):
         title="Kind",
         description="How the inflow state is set.",
         options={
-            "massflow": "The inlet velocity is set from a mass flow rate or a mass flow ratio.",
+            "massflow": "The inlet velocity is set from a mass flow rate or, for the compressible solver, a mass flow ratio.",
         },
     )
 
@@ -933,7 +1029,7 @@ class MassFlowInflowBoundary(InflowBoundaryBase):
         units="kg/s",
     )
 
-    mass_flow_ratio: RatioToReference = zCFD_Field(
+    mass_flow_ratio: MassFlowRatio = zCFD_Field(
         default=None,
         gt=0,
         title="Mass Flow Ratio",
@@ -1010,7 +1106,7 @@ class MassFlowOutflowBoundary(OutflowBoundaryBase):
         units="kg/s",
     )
 
-    mass_flow_ratio: RatioToReference = zCFD_Field(
+    mass_flow_ratio: MassFlowRatio = zCFD_Field(
         default=None,
         gt=0,
         title="Mass Flow Ratio",
@@ -1022,12 +1118,20 @@ class MassFlowOutflowBoundary(OutflowBoundaryBase):
 class RadialPressureGradientOutflowBoundary(OutflowBoundaryBase):
     """Radial pressure gradient outflow boundary condition."""
 
-    kind: Literal["radial pressure gradient"] = zCFD_Field(
+    kind: ConditionalChoice[
+        Literal["radial pressure gradient"],
+        {
+            "radial pressure gradient": (
+                When({"solver.solver_settings.type": ("compressible",)}),
+                "an incompressible outflow is kind 'pressure' or 'massflow'",
+            )
+        },
+    ] = zCFD_Field(
         default="radial pressure gradient",
         title="Kind",
         description="How the outflow state is set.",
         options={
-            "radial pressure gradient": "As 'pressure', but the static pressure ratio holds at 'reference radius' rather than uniformly.",
+            "radial pressure gradient": "Compressible solver only: as 'pressure', but the static pressure ratio holds at 'reference radius' rather than uniformly.",
         },
     )
 
@@ -1043,6 +1147,16 @@ class RadialPressureGradientOutflowBoundary(OutflowBoundaryBase):
         title="Static Pressure Ratio",
         description="Exit static pressure at 'reference radius' as a ratio of the reference static pressure.",
         advanced=True,
+    )
+
+    radial_equilibrium: Literal["solid body", "swirl"] = zCFD_Field(
+        default="solid body",
+        title="Radial Equilibrium",
+        description="The swirl the exit pressure balances away from 'reference radius'.",
+        options={
+            "solid body": "The flow turns with the rotating frame, so the pressure rises by rho omega^2 (r^2 - r_ref^2) / 2.",
+            "swirl": "The flow's own swirl, averaged around the outlet at each radius and updated as the solution develops; use it at a rotor or stator exit.",
+        },
     )
 
 
@@ -1089,7 +1203,10 @@ class RotatedPeriodicTransform(BaseModel):
         ..., title="Axis", description="Direction of the rotation axis."
     )
     origin: Vector3d = zCFD_Field(
-        ..., title="Origin", description="A point on the rotation axis.", units="m"
+        ...,
+        title="Origin",
+        description=f"A point on the rotation axis. {MESH_IN_METRES}",
+        units="m",
     )
 
     def inverse_mismatch(self, other, own: str, other_name: str) -> Optional[str]:

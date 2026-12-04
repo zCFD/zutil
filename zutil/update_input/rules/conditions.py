@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from ...validate.schemas import callables
-from ..model import Conversion, Leaf, V2Path, norm_key
+from ..model import Conversion, Leaf, V2Path, Value, norm_key
 from ._functions import port_function
 from ._labels import bc_labels, ic_labels, listed, move_ic_name
 
@@ -38,13 +38,18 @@ SOLVER_SETTINGS: V2Path = ("solver", "solver settings")
 INITIAL_CONDITIONS: V2Path = INITIALISATION + ("initial conditions",)
 
 VISCOSITY_KEYS = ("reynolds no", "viscosity")
-TURBULENCE_KEYS = (
-    "turbulence intensity",
-    "eddy viscosity ratio",
+AMBIENT_TURBULENCE_KEYS = (
     "ambient turbulence intensity",
     "ambient eddy viscosity ratio",
 )
+TURBULENCE_KEYS = (
+    "turbulence intensity",
+    "eddy viscosity ratio",
+) + AMBIENT_TURBULENCE_KEYS
 INVISCID = "inviscid: no viscosity in the reference condition"
+INCOMPRESSIBLE_AMBIENT = (
+    "the incompressible solver has no ambient turbulence sustaining term"
+)
 LAMINAR = "laminar: no turbulence state"
 VISCOSITY_WINS = "v1 read viscosity whenever it was set, so reynolds no had no effect"
 
@@ -58,7 +63,6 @@ BC_KEYS: dict[tuple[str, str], dict[str, str]] = {
     ("inflow", "default"): {
         "total pressure ratio": "total pressure ratio",
         "total temperature ratio": "total temperature ratio",
-        "static pressure ratio": "static pressure ratio",
         "vector": "direction",
         "mach": "mach",
     },
@@ -84,6 +88,9 @@ BC_UNREAD: dict[tuple[str, str], str] = {
     ("outflow", "total temperature ratio"): (
         "the solver never used a total temperature ratio on an outflow"
     ),
+    ("inflow", "static pressure ratio"): (
+        "the solver never used a static pressure ratio on an inflow"
+    ),
 }
 
 RESTART_KEYS = (
@@ -92,6 +99,10 @@ RESTART_KEYS = (
     "restart ignore history",
     "interpolate restart",
     "restart meshname",
+)
+
+INTERPOLATE_RESTART_REASON = (
+    "v2 starts an interpolated restart only with 'restart': True"
 )
 
 CALLABLE_SEED = "IC_1"
@@ -203,6 +214,8 @@ def _convert_plain(c: Conversion, label: str, equations: str) -> None:
             c.drop(leaf, INVISCID)
         elif len(rel) == 1 and equations == "viscous" and top in TURBULENCE_KEYS:
             c.drop(leaf, LAMINAR)
+        elif len(rel) == 1 and c.v1.incompressible and top in AMBIENT_TURBULENCE_KEYS:
+            c.drop(leaf, INCOMPRESSIBLE_AMBIENT)
         elif rel == ("reynolds no",) and c.v1.has(label, "viscosity"):
             c.drop(leaf, VISCOSITY_WINS)
         elif rel == ("location",):
@@ -435,10 +448,23 @@ def _initial_function(c: Conversion, name: Optional[Leaf], func: Leaf) -> None:
 
 
 def _convert_restart(c: Conversion) -> None:
+    interpolate = c.v1.value("interpolate restart") is True
     for key in RESTART_KEYS:
         leaf = c.v1.leaf(key)
-        if leaf is not None:
+        if leaf is None:
+            continue
+        if key == "restart" and interpolate and leaf.value is not True:
+            c.move(
+                leaf,
+                INITIALISATION + (key,),
+                Value(True),
+                respelled=True,
+                reason=INTERPOLATE_RESTART_REASON,
+            )
+        else:
             c.move(leaf, INITIALISATION + (key,))
+    if interpolate and c.v1.leaf("restart") is None:
+        c.set(INITIALISATION + ("restart",), Value(True))
     smooth = c.v1.leaf("solution smooth cycles")
     if smooth is not None:
         c.move(smooth, SOLVER_SETTINGS + ("solution smooth cycles",))

@@ -224,9 +224,7 @@ class TestZcfdMetadata:
             FVCompressibleViscousNumericalScheme,
         )
 
-        field = FVCompressibleViscousNumericalScheme.model_fields[
-            "viscous_time_step_factor"
-        ]
+        field = FVCompressibleViscousNumericalScheme.model_fields["entropy_fix"]
         assert zcfd_metadata(field)["advanced"] is True
 
     def test_merges_a_json_schema_extra_zcfd_entry(self):

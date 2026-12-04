@@ -32,7 +32,7 @@ def base_deck():
                     "v": [0.0, 0.0, 0.0],
                     "turbulence intensity": 0.05,
                     "eddy viscosity ratio": 1.0,
-                    "reynolds no": 1.0e6,
+                    "viscosity": 1.8e-5,
                 }
             },
             "initialisation": {"initial conditions": "ic_1"},
@@ -495,6 +495,26 @@ class TestRetiredSettingsNameTheirReplacement:
             "Total temperature is set on an inflow."
         )
 
+    def test_an_inflow_has_no_static_pressure_ratio(self):
+        deck = base_deck()
+        deck["model"]["m1"]["boundary conditions"]["bc_in"] = {
+            "zones": [2],
+            "type": "inflow",
+            "kind": "pressure",
+            "reference": "ic_1",
+            "static pressure ratio": 0.9,
+        }
+        (node,) = error_nodes(deck)
+        assert node["field_path"] == (
+            "model.m1.boundary_conditions.bc_in.static_pressure_ratio"
+        )
+        assert node["display_message"] == (
+            "Inflow 'bc_in' sets 'static pressure ratio', which is not a setting "
+            "of an inflow: a pressure inflow takes its static pressure from the "
+            "interior flow, or from 'mach' with the total pressure ratio. A static "
+            "pressure ratio is set on an outflow."
+        )
+
     @pytest.mark.parametrize("kind", ["momentum", "porous", "canopy", "abl"])
     def test_zones_on_a_fluid_zone_names_cell_zones(self, kind):
         deck = base_deck()
@@ -534,6 +554,54 @@ class TestRetiredSettingsNameTheirReplacement:
         disc["definition"] = "disc.vtp"
         assert error_nodes(deck) == []
 
+    def test_a_momentum_source_vector_is_rejected_and_names_func(self):
+        def drive(*, locations):
+            return [(0.0, 0.0, 10.0) for _ in locations]
+
+        deck = base_deck()
+        zone = {"type": "momentum", "source": [0.0, 0.0, 10.0]}
+        deck["model"]["m1"]["fluid zones"] = {"fz_1": zone}
+        (node,) = error_nodes(deck)
+        assert node["field_path"] == "model.m1.fluid_zones.fz_1.source"
+        assert node["display_message"] == (
+            "Fluid zone 'fz_1' sets 'source', which is not a setting of a "
+            "momentum zone: no solver read it. Give the source as 'func', a "
+            "function def drive(*, locations), returning a list of one source "
+            "vector of three numbers per location."
+        )
+        del zone["source"]
+        zone["func"] = drive
+        assert error_nodes(deck) == []
+
+    def test_an_incompressible_scheme_names_where_turbulence_limiter_applies(self):
+        deck = base_deck()
+        deck["solver"]["solver settings"] = {"type": "incompressible"}
+        deck["solver"]["numerical scheme"]["turbulence limiter"] = "zero"
+        nodes = error_nodes(deck)
+        node = next(n for n in nodes if n["field_path"].endswith("turbulence_limiter"))
+        assert node["field_path"] == "solver.numerical_scheme.turbulence_limiter"
+        assert node["display_message"].endswith(
+            "is only used when solver › solver settings › type is 'compressible' "
+            "and solver › equations › type is 'rans'."
+        )
+        del deck["solver"]["numerical scheme"]["turbulence limiter"]
+        assert not any(
+            n["field_path"].endswith("turbulence_limiter") for n in error_nodes(deck)
+        )
+
+    @pytest.mark.parametrize(
+        "key", ["ambient turbulence intensity", "ambient eddy viscosity ratio"]
+    )
+    def test_an_incompressible_deck_accepts_ambient_turbulence(self, key):
+        """Both solvers' SST sustaining terms read the ambient state."""
+        deck = base_deck()
+        deck["solver"]["reference conditions"]["ic_1"][key] = 0.03
+        deck["solver"]["solver settings"] = {"type": "incompressible"}
+        del deck["solver"]["convergence control"]["cfl"]
+        assert not any(
+            n["field_path"].endswith(key.replace(" ", "_")) for n in error_nodes(deck)
+        )
+
     def test_a_retired_zone_type_is_reported_on_its_type(self):
         deck = base_deck()
         deck["model"]["m1"]["fluid zones"] = {"FZ_1": {"type": "translating"}}
@@ -543,6 +611,81 @@ class TestRetiredSettingsNameTheirReplacement:
         assert node["display_message"].startswith(
             "Fluid zone 'FZ_1' has type 'translating', which is not a fluid-zone type."
         )
+
+    @pytest.mark.parametrize(
+        "key, text",
+        [
+            (
+                "eps",
+                "'eps' is not a setting: the only WALE model constant is 'cw'. "
+                "Delete it.",
+            ),
+            (
+                "wall damping",
+                "'wall damping' is not a setting: no LES model takes a "
+                "wall-damping option. Delete it.",
+            ),
+        ],
+    )
+    def test_an_unread_wale_setting_is_rejected(self, key, text):
+        deck = base_deck()
+        deck["solver"]["equations"] = {
+            "type": "les",
+            "turbulence": {"les": "wale", key: 1.0},
+        }
+        (node,) = error_nodes(deck)
+        assert node["field_path"] == (
+            f"solver.equations.turbulence.{key.replace(' ', '_')}"
+        )
+        assert node["display_message"] == text
+        del deck["solver"]["equations"]["turbulence"][key]
+        assert error_nodes(deck) == []
+
+    @pytest.mark.parametrize(
+        "key, replacement",
+        [
+            ("thrust coefficient", "The thrust coefficient is set in 'model'."),
+            ("tip speed ratio", "The tip speed ratio is set in 'controller'."),
+            (
+                "disc area",
+                "The disc area follows from the inner and outer radius in 'geometry'.",
+            ),
+            (
+                "reference density",
+                "The disc takes its density from the reference conditions.",
+            ),
+        ],
+    )
+    def test_an_unread_disc_setting_is_rejected(self, key, replacement):
+        deck = base_deck()
+        disc = {
+            "type": "disc",
+            "name": "d1",
+            "definition": "disc.vtp",
+            "rotation direction": "clockwise",
+            "controller": {"type": "fixed", "omega": 1.0},
+            "geometry": {
+                "centre": [0.0, 0.0, 0.0],
+                "normal": [1.0, 0.0, 0.0],
+                "up": [0.0, 0.0, 1.0],
+                "inner radius": 0.1,
+                "outer radius": 1.0,
+            },
+            "discretisation": {"type": "disc", "number of elements": 10},
+            "model": {"type": "simple", "power model": "fixed"},
+            key: 1.0,
+        }
+        deck["model"]["m1"]["fluid zones"] = {"fz_1": disc}
+        (node,) = error_nodes(deck)
+        assert node["field_path"] == (
+            f"model.m1.fluid_zones.fz_1.{key.replace(' ', '_')}"
+        )
+        assert node["display_message"] == (
+            f"Disc 'fz_1' sets '{key}', which is not a setting of a disc: no "
+            f"solver read it. {replacement}"
+        )
+        del disc[key]
+        assert error_nodes(deck) == []
 
 
 class TestTerminalText:
@@ -559,8 +702,8 @@ class TestTerminalText:
             "Configuration validation failed with 1 error:\n"
             "\n"
             "  solver › equations › turbulence › model\n"
-            "    Must be one of 'sst', 'sas', 'sa-neg', 'sst-transition' or "
-            "'spalart-allmaras'.\n"
+            "    Must be one of 'sst', 'sas', 'sa-neg', 'sst-transition', 'ssg-lrr' "
+            "or 'spalart-allmaras'.\n"
             "    Reference: https://docs.zenotech.com/v2026.08.14860/"
             "reference/solver/equations/turbulence#model"
         )

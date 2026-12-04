@@ -113,9 +113,12 @@ class TestDefaults:
             "preconditioner_sweeps": None,
             "orthogonalisation": None,
             "preconditioner_over_relaxation": None,
-            "turbulence_solver": None,
             "turbulence_sweeps": None,
             "flexible": None,
+            "adaptive_cfl": None,
+            "adaptive_cfl_max": None,
+            "adaptive_cfl_start": None,
+            "adaptive_cfl_min": None,
         }
 
     def test_unset_keys_never_reach_the_solver(self):
@@ -137,9 +140,10 @@ class TestRoundTrip:
             "preconditioner_sweeps": 2,
             "orthogonalisation": "cgs2",
             "preconditioner_over_relaxation": 1.2,
-            "turbulence_solver": "amg",
             "turbulence_sweeps": 3,
             "flexible": True,
+            "adaptive_cfl": True,
+            "adaptive_cfl_max": 2000.0,
         }
         model = ZCFDInputModelBase.model_validate(_config(scheme))
         cpp = model.to_cpp_dict()
@@ -166,7 +170,8 @@ class TestBounds:
                 MFGMRESScheme(**{key: bad})
 
     @pytest.mark.parametrize(
-        "key", ["linear_tolerance", "preconditioner_over_relaxation"]
+        "key",
+        ["linear_tolerance", "preconditioner_over_relaxation", "adaptive_cfl_max"],
     )
     def test_real_parameters_must_be_strictly_positive(self, key):
         assert getattr(MFGMRESScheme(**{key: 1.0e-12}), key) == 1.0e-12
@@ -202,12 +207,10 @@ class TestEnumerations:
             MFGMRESScheme(orthogonalisation=ortho)
 
     @pytest.mark.parametrize("solver", ["amg", "point-implicit"])
-    def test_turbulence_solvers_are_accepted(self, solver):
-        assert MFGMRESScheme(turbulence_solver=solver).turbulence_solver == solver
-
-    def test_an_unknown_turbulence_solver_is_rejected(self):
-        with pytest.raises(ValidationError):
-            MFGMRESScheme(turbulence_solver="gmres")
+    def test_turbulence_solver_is_retired(self, solver):
+        text = _rejection_text(_config({"turbulence_solver": solver}))
+        assert "'turbulence solver' is no longer a setting" in text
+        assert "'turbulence sweeps' under 'mf-gmres'" in text
 
 
 class TestNonlinearPreconditionerNeedsFlexible:
@@ -315,3 +318,23 @@ class TestScaleAdaptiveSimulationIsRejected:
         config = _config()
         config["solver"]["equations"] = {"type": "les", "turbulence": {"les": "wale"}}
         ZCFDInputModelBase.model_validate(config)
+
+
+class TestAdaptiveCflMaxNeedsAdaptiveCfl:
+    def test_accepted_with_adaptive_cfl(self):
+        ZCFDInputModelBase.model_validate(
+            _config({"adaptive_cfl": True, "adaptive_cfl_max": 500.0})
+        )
+
+    @pytest.mark.parametrize("adaptive", [{}, {"adaptive_cfl": False}])
+    def test_rejected_without_adaptive_cfl(self, adaptive):
+        text = _rejection_text(_config({"adaptive_cfl_max": 500.0, **adaptive}))
+        assert text == (
+            "Configuration validation failed with 1 error:\n\n"
+            "  solver › convergence control › scheme › adaptive cfl max\n"
+            "    'adaptive cfl max' only applies when adaptive cfl is True\n"
+            "    Reference: "
+            + reference_url(
+                "reference/solver/convergence-control/scheme#adaptive-cfl-max"
+            )
+        )

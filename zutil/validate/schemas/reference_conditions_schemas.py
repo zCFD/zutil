@@ -16,12 +16,13 @@ from zutil.validate.schemas.base_types import (
     When,
     zCFD_Field,
 )
-from .base_types import Vector3d
+from .base_types import MESH_IN_METRES, Vector3d
 
+_COMPRESSIBLE_ONLY = When({"solver.solver_settings.type": (UNSET, "compressible")})
 # The incompressible inflow BC reads only roughness_length and
 # friction_velocity from the ABL dict; the remaining profile fields are
 # consumed only by the compressible initial-condition and farfield read sites.
-_ABL_COMPRESSIBLE_ONLY = When({"solver.solver_settings.type": (UNSET, "compressible")})
+_ABL_COMPRESSIBLE_ONLY = _COMPRESSIBLE_ONLY
 
 
 class ABLProfile(BaseModel):
@@ -42,10 +43,11 @@ class ABLProfile(BaseModel):
         gt=0,
         title="Roughness Length",
         description=(
-            "Surface roughness length in meters. Must be positive. "
+            "Surface roughness length in metres. Must be positive. "
             "This is the aerodynamic roughness z₀ in the log-law "
             "profile (not to be confused with 'ground_level', which is a "
-            "ground datum elevation, not a roughness)."
+            "ground datum elevation, not a roughness). "
+            f"{MESH_IN_METRES}"
         ),
     )
     friction_velocity: Annotated[
@@ -78,7 +80,8 @@ class ABLProfile(BaseModel):
             "Height of the surface layer (m) that the log-law profile applies "
             "within; above this height the profile is clamped. C++ sentinel "
             "default is -1.0 (unset): the compressible read sites then derive "
-            "it from roughness_length and friction_velocity when both are set."
+            "it from roughness_length and friction_velocity when both are set. "
+            f"{MESH_IN_METRES}"
         ),
     )
     monin_obukhov_length: ConditionalOptional[  # type: ignore[valid-type]
@@ -104,8 +107,10 @@ class ABLProfile(BaseModel):
         ge=0,
         title="Reference TKE",
         description=(
-            "Reference turbulent kinetic energy (m^2/s^2), scaled by "
-            "friction_velocity**2 to give the profile's TKE. Only applied "
+            "Turbulent kinetic energy as a multiple of "
+            "friction_velocity**2 (dimensionless): the profile's TKE is "
+            "tke * friction_velocity**2. The equilibrium surface-layer "
+            "value is 1/sqrt(beta*), about 3.33. Only applied "
             "when friction_velocity is also set — if friction_velocity is "
             "absent, the solver discards "
             "this value with a warning and derives TKE from the wall "
@@ -294,7 +299,10 @@ class ReferenceConditionsBase(BaseModel):
         default=1.0,
         ge=0,
         title="Reference Length",
-        description="Reference length (m) used in Reynolds number calculation",
+        description=(
+            "Reference length (m) of the Reynolds number, which sets the "
+            f"viscosity. {MESH_IN_METRES}"
+        ),
     )
     profile: Optional[ProfileModel] = zCFD_Field(
         default=None,
@@ -423,7 +431,7 @@ class RANSReferenceConditions(ViscousReferenceConditions):
         default=0.01,
         ge=0,
         title="Turbulence Intensity",
-        description="Freestream turbulence intensity (fraction, e.g. 0.01 = 1%)",
+        description="Freestream turbulence intensity as a percentage (1.0 = 1%, so the default 0.01 is 0.01%)",
         group="Turbulence",
     )
     eddy_viscosity_ratio: float = zCFD_Field(
@@ -439,14 +447,14 @@ class RANSReferenceConditions(ViscousReferenceConditions):
         default=1.0e-20,
         ge=0,
         title="Ambient Turbulence Intensity",
-        description="Ambient turbulence intensity for far-field conditions",
+        description="Turbulence intensity, as a percentage, that the SST sustaining terms hold in the far field",
         group="Turbulence",
     )
     ambient_eddy_viscosity_ratio: float = zCFD_Field(
         default=1.0e-20,
         ge=0,
         title="Ambient Eddy Viscosity Ratio",
-        description="Ambient eddy viscosity ratio for far-field conditions",
+        description="Eddy viscosity ratio that the SST sustaining terms hold in the far field",
         group="Turbulence",
     )
 

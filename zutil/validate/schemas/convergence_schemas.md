@@ -68,6 +68,7 @@ guide: /guide/choosing/choosing-a-time-marching-scheme#cfl_ramp
 
 fingerprint: pending
 guide: /guide/choosing/choosing-a-time-marching-scheme#cfl_viscous_factor
+was: reference/solver/numerical-scheme#viscous-time-step-factor
 
 # EulerScheme
 
@@ -143,18 +144,6 @@ guide: /guide/choosing/choosing-a-time-marching-scheme#lu-sgs
 
 what: A matrix-free, point-implicit LU-SGS/DP-LUR scheme. It avoids assembling and inverting the full linear system, trading some convergence rate for lower memory use and, often, faster wall-clock time per cycle than `"implicit euler"`.
 
-## turbulence_solver
-
-fingerprint: pending
-
-### amg
-
-what: Keeps the assembled AMG solve for the turbulence equations.
-
-### point-implicit
-
-what: Uses the matrix-free sweep instead.
-
 # MFGMRESScheme
 
 ## name
@@ -208,19 +197,9 @@ when: The default.
 what: Classical Gram-Schmidt with one reorthogonalisation pass and batched reductions: fewer reductions per restart cycle, at twice the vector work.
 when: Only expected to pay at high rank counts, where each reduction is a real collective.
 
-## turbulence solver
+## turbulence_sweeps
 
-fingerprint: pending
-guide: /guide/choosing/choosing-a-time-marching-scheme#mf-gmres
-
-### amg
-
-what: Solves the assembled turbulence matrix with AMG.
-
-### point-implicit
-
-what: Solves the turbulence matrix with matrix-free sweeps.
-when: The default, except where the backend forces `amg`.
+was: reference/solver/convergence-control/scheme#turbulence-solver
 
 ## flexible
 

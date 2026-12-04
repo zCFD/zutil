@@ -113,6 +113,16 @@ def test_porous_zone_rejects_unread_key(key, value):
         PorousMediaZone(cell_zones=[0], **{key: value})
 
 
+def test_porous_zone_rejects_zero_alpha():
+    """The solvers divide by alpha, so zero gives an infinite Darcy term."""
+    with pytest.raises(ValidationError, match="alpha"):
+        PorousMediaZone(cell_zones=[0], alpha=0.0)
+
+
+def test_porous_zone_accepts_small_positive_alpha():
+    assert PorousMediaZone(cell_zones=[0], alpha=1.0e-12).alpha == 1.0e-12
+
+
 class TestMorphTransformZones:
     """The solver aborts on a morph transform that moves no zones."""
 

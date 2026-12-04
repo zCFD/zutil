@@ -19,6 +19,7 @@ OWNS = [
     "report",
     "units",
     "partitioner",
+    "cell reordering",
     "safe",
     "linear solver options",
     "mesh quality remediation angle threshold",
@@ -55,6 +56,8 @@ WRITE_OUTPUT: dict[tuple[str, ...], V2Path] = {
     ("frequency",): SOLUTION + ("frequency",),
     ("compute average and rms",): OUTPUT + ("compute average and rms",),
     ("average start time cycle",): OUTPUT + ("average start time cycle",),
+    ("output solver cycle",): SOLUTION + ("output solver cycle",),
+    ("global node ids",): SOLUTION + ("global node ids",),
 }
 for _stream in FREQUENCY_STREAMS:
     for _name in (_stream, _stream + " start"):
@@ -75,9 +78,11 @@ FORCE_KEYS = {
     "reference point": "reference point",
     "reference pressure": "reference pressure",
     "dimensional": "dimensional",
+    "inertial frame": "inertial frame",
 }
 
 LINEAR_BLOCKS = ("flow", "turbulence", "rbf")
+SIMPLE_LINEAR_BLOCKS = ("momentum", "pressure correction")
 
 VARIABLE_LISTS = (("surface variables",), ("volume variables",))
 IMMERSED_VARIABLES = (
@@ -113,6 +118,8 @@ def _solver_settings(c: Conversion) -> None:
             c.note(_METIS_TO_SCOTCH, leaf.path)
         else:
             c.move(leaf, SETTINGS + (key,))
+    for leaf in c.v1.leaves_under("cell reordering"):
+        c.move(leaf, SETTINGS + leaf.path)
     _remediation_threshold(c)
 
 
@@ -236,11 +243,14 @@ def _mass_flow(c: Conversion) -> None:
 
 
 def _linear_solver_options(c: Conversion) -> None:
+    simple = c.v1.value(c.v1.equations, "scheme") == "simple"
     for leaf in c.v1.leaves_under("linear solver options"):
         rel = leaf.path[1:]
         if rel == ("double precision",):
             c.move(leaf, LINEAR + ("double precision",))
-        elif len(rel) == 2 and rel[0] in LINEAR_BLOCKS:
+        elif rel[0] in SIMPLE_LINEAR_BLOCKS and not simple:
+            c.drop(leaf, "v1 read it only under the simple incompressible scheme")
+        elif len(rel) == 2 and rel[0] in LINEAR_BLOCKS + SIMPLE_LINEAR_BLOCKS:
             target = LINEAR + (rel[0], leaf.keys[2])
             if isinstance(leaf.value, str):
                 c.move(leaf, target)

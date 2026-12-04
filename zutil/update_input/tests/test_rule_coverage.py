@@ -74,6 +74,7 @@ EXPECTED_OWNER = {
         "report",
         "units",
         "partitioner",
+        "cell reordering",
         "safe",
         "linear solver options",
         "mesh quality remediation angle threshold",

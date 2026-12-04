@@ -8,7 +8,7 @@ from pydantic import (
 from pydantic.json_schema import SkipJsonSchema
 from typing import List, Optional, Literal
 from zutil.validate.schemas.base_types import zCFD_Field
-from .base_types import Vector3d
+from .base_types import MESH_IN_METRES, Vector3d
 from .callables import FORCE_TRANSFORM, ForceTransformFunction
 from .output_variables import (
     AVERAGED_VARIABLES,
@@ -391,13 +391,13 @@ class ForceModel(BaseModel):
         default=1.0,
         gt=0,
         title="Reference Area",
-        description="Reference area for force coefficients",
+        description=f"Reference area (m²) for force coefficients. {MESH_IN_METRES}",
     )
     reference_length: float = zCFD_Field(
         default=1.0,
         gt=0,
         title="Reference Length",
-        description="Reference length for moment coefficients",
+        description=f"Reference length (m) for moment coefficients. {MESH_IN_METRES}",
     )
     reference_pressure: float = zCFD_Field(
         default=0.0,
@@ -415,7 +415,7 @@ class ForceModel(BaseModel):
     reference_point: Vector3d = zCFD_Field(
         default=[0.0, 0.0, 0.0],
         title="Reference Point",
-        description="Reference point for moment calculations",
+        description=f"Reference point (m) for moment calculations. {MESH_IN_METRES}",
     )
 
     # Reporting options

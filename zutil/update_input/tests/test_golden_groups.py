@@ -93,11 +93,10 @@ def test_traintunnel(golden, run_deck):
     }
     assert p["solver"]["convergence control"]["cycles"] == 5
     tunnel = p["model"]["tunnel_roe"]["boundary conditions"]["BC_2"]
-    assert tunnel["sponge layer damping"] == {
-        "distance": 20.0,
-        "damping factor": pytest.approx(2.037495),
-        "condition": "IC_1",
-    }
+    sponge = tunnel["sponge layer damping"]
+    assert sponge["distance"] == 20.0
+    assert sponge["condition"] == "IC_1"
+    assert sponge["damping factor"].startswith("DECIDE: ")
     train = p["model"]["train_roe"]
     assert train["transforms"]["transform"][0] == [1.0, 0.0, 0.0, 110.0]
     motion = train["transforms"]["motion"]
@@ -110,7 +109,9 @@ def test_traintunnel(golden, run_deck):
         ((9,), "interface", "overset"),
         ((10,), "symmetry", None),
     ]
-    [decision] = result.conversion.decisions
+    damping, decision = result.conversion.decisions
+    assert damping.v2_path[-1] == "damping factor"
+    assert damping.options[1].startswith("590.618,")
     assert decision.v2_path == (
         "model",
         "train_roe",
@@ -140,18 +141,25 @@ def test_overset_rotations(golden, case, run_deck):
     result, p = convert(
         golden / "overset_rotations_groups" / f"case{case}.py", run_deck
     )
-    assert result.conversion.decisions == []
-    assert result.validated is True
+    [damping] = result.conversion.decisions
+    assert result.validated is False
     labels = [f"background{case}"] + [f"cylinder{case}{n}" for n in range(1, 5)]
     assert list(p["model"]) == labels
 
     background = p["model"][labels[0]]
     assert background["mesh"] == "background.h5"
-    assert background["boundary conditions"]["BC_1"]["sponge layer damping"] == {
-        "distance": 5.0,
-        "damping factor": 5.0,
-        "condition": "IC_2",
-    }
+    sponge = background["boundary conditions"]["BC_1"]["sponge layer damping"]
+    assert sponge["distance"] == 5.0
+    assert sponge["condition"] == "IC_2"
+    assert sponge["damping factor"].startswith("DECIDE: ")
+    assert damping.v2_path == (
+        "model",
+        labels[0],
+        "boundary conditions",
+        "BC_1",
+        "sponge layer damping",
+        "damping factor",
+    )
     angle = 0.0 if case == "A" else 25.0
     vector = [math.cos(math.radians(angle)), 0.0, -math.sin(math.radians(angle))]
     assert p["solver"]["reference conditions"]["IC_2"]["v"]["vector"] == pytest.approx(
@@ -218,7 +226,9 @@ def test_overset_rotations_without_meshes_asks_for_each_frame_at_motion_zones(
     for mesh in (golden / "overset_rotations_groups").glob("*.h5"):
         mesh.unlink()
     result = convert_deck(golden / "overset_rotations_groups" / "caseA.py")
-    decisions = result.conversion.decisions
+    decisions = [
+        d for d in result.conversion.decisions if d.v2_path[-1] != "damping factor"
+    ]
     assert sorted(d.v2_path for d in decisions) == [
         ("model", f"cylinderA{n}", "transforms", "motion", "zones") for n in range(1, 5)
     ]

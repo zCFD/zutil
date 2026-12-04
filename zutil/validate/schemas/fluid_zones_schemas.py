@@ -18,7 +18,7 @@ from zutil.validate.schemas.base_types import (
     case_file,
     zCFD_Field,
 )
-from .base_types import Vector3d, NormalisedVector3d
+from .base_types import MESH_IN_METRES, Vector3d, NormalisedVector3d
 from .callables import (
     LEAF_AREA_DENSITY,
     MESH_DEFORMATION,
@@ -111,14 +111,12 @@ class MomentumSourceZone(FluidZoneBase):
         default=None,
         title="Func",
         description=MOMENTUM_SOURCE.description(
-            "Function of the cell centres giving the source, in the units of "
-            "'source', in every cell of the source"
+            "Function of the cell centres giving the non-dimensional source in "
+            "every cell of the source: on the compressible solver a force per "
+            "unit volume in N/m^3 divided by p_ref / (1 m), on the "
+            "incompressible solver a force per unit mass in N/kg divided by "
+            "U_ref^2 / (1 m)"
         ),
-    )
-
-    # Source vector
-    source: Optional[Vector3d] = zCFD_Field(
-        default=None, title="Source", description="Momentum source vector"
     )
 
 
@@ -276,21 +274,6 @@ class ActuatorDiscZone(BaseModel):
 
     type: Literal["disc"] = "disc"
 
-    # Disc properties
-    thrust_coefficient: Optional[float] = zCFD_Field(
-        default=None, title="Thrust Coefficient", description="Thrust coefficient"
-    )
-    disc_area: Optional[float] = zCFD_Field(
-        default=None, gt=0, title="Disc Area", description="Disc area"
-    )
-    tip_speed_ratio: Optional[float] = zCFD_Field(
-        default=None, title="Tip Speed Ratio", description="Tip speed ratio"
-    )
-
-    # Reference conditions
-    reference_density: Optional[float] = zCFD_Field(
-        default=None, gt=0, title="Reference Density", description="Reference density"
-    )
     # Read by zWind/zTurbine.py:62 (`control_dict.get("verbose", False)`) —
     # gates the turbine-model/controller load messages.
     verbose: Optional[bool] = zCFD_Field(
@@ -378,9 +361,16 @@ class PorousMediaZone(FluidZoneBase):
     # Porous media properties
     alpha: float = zCFD_Field(
         default=1.0e12,
-        ge=0,
-        title="Alpha",
-        description="Resistance coefficient (Darcy term)",
+        gt=0,
+        title="Permeability",
+        description=(
+            "Permeability alpha of the medium in m², with the mesh in metres. "
+            "The zone adds the source S = -(mu/alpha + 0.5 C2 rho |u|) u per unit "
+            "volume, u being the velocity relative to the mesh. "
+            "A smaller alpha gives a greater resistance; the default of 1e12 gives "
+            "practically none. A viscous resistance quoted as 1/alpha in 1/m² is "
+            "entered as its reciprocal."
+        ),
     )
     # Model-dict keys are lowercased at load (replace_spaces_in_keys), so the
     # field is spelled c2; decks may still write 'C2'.
@@ -388,7 +378,11 @@ class PorousMediaZone(FluidZoneBase):
         default=0.0,
         ge=0,
         title="C2",
-        description="Inertial coefficient (Forchheimer term)",
+        description=(
+            "Inertial resistance factor C2 of the medium in 1/m, with the mesh in "
+            "metres: the Forchheimer term 0.5 C2 rho |u| u of the source "
+            "S = -(mu/alpha + 0.5 C2 rho |u|) u per unit volume."
+        ),
     )
 
 
@@ -500,13 +494,16 @@ class ABLZone(FluidZoneBase):
         default=None,
         gt=0,
         title="Roughness Length",
-        description="Surface roughness length",
+        description=f"Surface roughness length (m). {MESH_IN_METRES}",
     )
     friction_velocity: Optional[float] = zCFD_Field(
         default=None, gt=0, title="Friction Velocity", description="Friction velocity"
     )
     reference_height: Optional[float] = zCFD_Field(
-        default=None, gt=0, title="Reference Height", description="Reference height"
+        default=None,
+        gt=0,
+        title="Reference Height",
+        description=f"Reference height (m). {MESH_IN_METRES}",
     )
 
     # Wind direction

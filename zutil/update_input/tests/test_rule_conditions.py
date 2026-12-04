@@ -317,6 +317,18 @@ def test_c1_ambient_turbulence_keys_move():
     validate(c, "rans")
 
 
+def test_c1_incompressible_drops_ambient_turbulence_keys():
+    c = toy("ambient_turbulence_incomp")
+    for key in conditions.AMBIENT_TURBULENCE_KEYS:
+        d = disposition(c, "IC_1", key)
+        assert d.kind == "dropped"
+        assert d.reason == conditions.INCOMPRESSIBLE_AMBIENT
+        assert REF + ("IC_1", key) not in c.v2
+    assert c.v2[REF + ("IC_1", "turbulence intensity")] == Source(
+        leaf(c, "IC_1", "turbulence intensity")
+    )
+
+
 def test_c6_ic_location_is_left_unclaimed_for_the_engine():
     c = toy("ic_location")
     assert not c.claimed(leaf(c, "IC_1", "location"))
@@ -522,6 +534,29 @@ def test_c8_total_temperature_ratio_on_an_outflow_is_dropped(kind, ratio):
     assert d.kind == "dropped"
     assert d.reason == OUTFLOW_TEMPERATURE
     assert bc_path("BC_5", "total temperature ratio") not in c.v2
+    assert not c.decisions
+
+
+def test_c8_static_pressure_ratio_on_an_inflow_is_dropped():
+    evaluated = {
+        "equations": "RANS",
+        "IC_2": {
+            "reference": "IC_1",
+            "total pressure ratio": 1.1,
+            "static pressure ratio": 0.9,
+        },
+        "BC_4": {
+            "zone": [4],
+            "type": "inflow",
+            "kind": "default",
+            "condition": "IC_2",
+        },
+    }
+    c = run(V1Deck(flatten(evaluated), evaluated))
+    d = disposition(c, "IC_2", "static pressure ratio")
+    assert d.kind == "dropped"
+    assert d.reason == "the solver never used a static pressure ratio on an inflow"
+    assert bc_path("BC_4", "static pressure ratio") not in c.v2
     assert not c.decisions
 
 
@@ -804,3 +839,21 @@ def test_golden_shocktube_dts_initial_function():
     c = run(load(path), path)
     assert c.v2[INIT + ("reference",)] == Source(leaf(c, "reference"))
     assert c.v2[INIT + ("initial conditions",)] == Source(leaf(c, "initial", "func"))
+
+
+@pytest.mark.parametrize("restart", [False, None])
+def test_c14_interpolated_restart_writes_restart_true(restart):
+    tree = {
+        "equations": "RANS",
+        "interpolate restart": True,
+        "restart casename": "coarse",
+        "restart meshname": "coarse.h5",
+    }
+    if restart is not None:
+        tree["restart"] = restart
+    c = run(V1Deck(flatten(tree), tree))
+    assert c.v2[INIT + ("restart",)] == Value(True)
+    if restart is not None:
+        d = disposition(c, "restart")
+        assert d.kind == "respelled"
+        assert "interpolated restart" in d.reason

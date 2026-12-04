@@ -177,3 +177,13 @@ class TestUnknownKeysStillRejected:
     def test_unknown_key_rejected(self):
         with pytest.raises(ValidationError):
             ABLProfile(**_minimal(bogus_field=1.0))
+
+
+class TestTkeUnits:
+    def test_tke_is_documented_as_a_multiple_of_friction_velocity_squared(self) -> None:
+        # The solver sets k = tke * u*^2, so tke is dimensionless; a unit of
+        # m^2/s^2 would lead a user to enter k itself and get k * u*^2.
+        description = ABLProfile.model_fields["tke"].description
+        assert "dimensionless" in description
+        assert "tke * friction_velocity**2" in description
+        assert "m^2/s^2" not in description

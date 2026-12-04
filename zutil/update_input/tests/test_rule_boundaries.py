@@ -297,6 +297,17 @@ def test_b3_incompressible_default_inflow_stays_default():
     validate(bc(c, "BC_3"))
 
 
+def test_b3_incompressible_pressure_inflow_becomes_default():
+    tree = deck(
+        BC_3={"zone": [1], "type": "inflow", "kind": "pressure", "condition": "IC_1"}
+    )
+    tree["equations"] = "incomp viscous"
+    c = run(tree)
+    assert bc(c, "BC_3")["kind"] == "default"
+    assert disposition(c, "BC_3", "kind").kind == "respelled"
+    validate(bc(c, "BC_3"))
+
+
 def test_b4_farfield_condition_kept():
     c = run(
         deck(
@@ -570,12 +581,22 @@ SPONGE = {"distance": 2.0, "damping factor": 0.5, "condition": "IC_1"}
 FARFIELD = {"type": "farfield", "kind": "riemann", "condition": "IC_1"}
 
 
+CONVERTED_SPONGE = {"distance": 2.0, "condition": "IC_1"}
+DAMPING = ("sponge layer damping", "damping factor")
+
+
+def sponge_without_damping(c: Conversion, label: str) -> dict:
+    block = dict(bc(c, label)["sponge layer damping"])
+    block.pop("damping factor")
+    return block
+
+
 def test_b12_open_question_7_sponge_on_one_farfield():
     tree = deck(BC_2=dict(FARFIELD, zone=[2]))
     tree["sponge layer damping"] = dict(SPONGE)
     c = run(tree)
-    assert bc(c, "BC_2")["sponge layer damping"] == SPONGE
-    validate(bc(c, "BC_2"))
+    assert sponge_without_damping(c, "BC_2") == CONVERTED_SPONGE
+    assert decision_at(c, BCS + ("BC_2",) + DAMPING)
     assert owned_unclaimed(c) == []
 
 
@@ -583,10 +604,44 @@ def test_b12_open_question_7_sponge_copied_to_every_farfield():
     tree = deck(BC_2=dict(FARFIELD, zone=[2]), BC_3=dict(FARFIELD, zone=[3]))
     tree["sponge layer damping"] = dict(SPONGE)
     c = run(tree)
-    assert bc(c, "BC_2")["sponge layer damping"] == SPONGE
-    assert bc(c, "BC_3")["sponge layer damping"] == SPONGE
+    assert sponge_without_damping(c, "BC_2") == CONVERTED_SPONGE
+    assert sponge_without_damping(c, "BC_3") == CONVERTED_SPONGE
+    assert c.v2[BCS + ("BC_2",) + DAMPING] == c.v2[BCS + ("BC_3",) + DAMPING]
+    assert isinstance(c.v2[BCS + ("BC_3",) + DAMPING], Placeholder)
     assert any("BC_2" in n.text and "BC_3" in n.text for n in c.notes)
     assert disposition(c, "sponge layer damping", "distance").kind == "moved"
+
+
+def test_sponge_damping_factor_is_decide_with_the_rescaled_rate():
+    tree = deck(BC_2=dict(FARFIELD, zone=[2]))
+    tree["sponge layer damping"] = dict(SPONGE)
+    c = run(tree)
+    d = decision_at(c, BCS + ("BC_2",) + DAMPING)
+    assert disposition(c, *DAMPING).kind == "decide"
+    assert d.options[0].startswith("0.5,")
+    rescaled = 0.5 * (287.0 * IC_1["temperature"]) ** 0.5
+    assert d.options[1].startswith(f"{rescaled:.6g},")
+    assert "1/s" in d.question
+
+
+def test_sponge_damping_factor_uses_the_material_gas_constant():
+    tree = deck(BC_2=dict(FARFIELD, zone=[2]))
+    tree["sponge layer damping"] = dict(SPONGE)
+    tree["material"] = "helium"
+    tree["helium"] = {"gamma": 1.66, "gas constant": 2077.0}
+    c = run(tree)
+    d = decision_at(c, BCS + ("BC_2",) + DAMPING)
+    rescaled = 0.5 * (2077.0 * IC_1["temperature"]) ** 0.5
+    assert d.options[1].startswith(f"{rescaled:.6g},")
+
+
+def test_sponge_damping_factor_without_a_reference_temperature_names_the_formula():
+    tree = deck(BC_2=dict(FARFIELD, zone=[2]))
+    del tree["IC_1"]["temperature"]
+    tree["sponge layer damping"] = dict(SPONGE)
+    c = run(tree)
+    d = decision_at(c, BCS + ("BC_2",) + DAMPING)
+    assert d.options[1].startswith("the v1 value times sqrt(R T)")
 
 
 def test_b12_open_question_7_sponge_with_no_farfield_is_decide():
@@ -959,7 +1014,11 @@ def sweep_deck() -> dict:
             "decide",
             ("BC_6", "fsi", "transform type"),
         ),
-        (("modal model", "MM_1", "fixed zones"), None, None),
+        (
+            ("modal model", "MM_1", "fixed zones"),
+            "moved",
+            ("BC_6", "fsi", "fixed zones"),
+        ),
         (
             ("modal model", "MM_1", "forcing", "location"),
             "moved",
@@ -1050,3 +1109,61 @@ def test_a_forcing_function_is_a_decision_on_the_force():
         d = disposition(c, "modal model", "MM_1", "forcing", key)
         assert (d.kind, d.v2_path) == ("moved", fsi + (key,))
     assert disposition(c, "modal model", "MM_1", "forcing", "force").kind == "decide"
+
+
+def test_b15_verbose_logging_is_dropped():
+    tree = deck(BC_1={"zone": [1], "type": "overset"})
+    tree["mapping"] = {"verbose logging": True}
+    c = run(tree)
+    (d,) = [d for d in c.dispositions if d.v1_path == ("mapping", "verbose logging")]
+    assert d.kind == "dropped"
+    assert "verbose" in d.reason
+
+
+def test_b13_multiscale_modal_model_moves_fixed_zones():
+    tree = deck(BC_1={"zone": [1, 2, 3], "type": "wall"})
+    tree["modal model"] = {"MM_1": dict(MM, **{"fixed zones": [4]})}
+    c = run(tree)
+    assert bc(c, "BC_1")["fsi"]["fixed zones"] == [4]
+    assert validate(bc(c, "BC_1")).fsi.fixed_zones == [4]
+    assert owned_unclaimed(c) == []
+
+
+def test_b13_idw_modal_model_drops_the_rbf_keys():
+    tree = deck(BC_1={"zone": [1, 2, 3], "type": "wall"})
+    tree["modal model"] = {
+        "MM_1": dict(MM, **{"transform type": "idw", "power": [3.0, 5.0, 10.0]})
+    }
+    c = run(tree)
+    for key in ("basis", "base point fraction"):
+        d = disposition(c, "modal model", "MM_1", key)
+        assert d.kind == "dropped"
+        assert "RBF" in d.reason
+    assert owned_unclaimed(c) == []
+
+
+def test_b16_moving_mesh_halo_layers_copied_to_every_overset():
+    tree = deck(
+        BC_1={"zone": [1], "type": "overset"}, BC_2={"zone": [2], "type": "overset"}
+    )
+    tree["mapping"] = {"moving mesh halo layers": 3}
+    c = run(tree)
+    for label in ("BC_1", "BC_2"):
+        assert bc(c, label)["moving mesh halo layers"] == 3
+        validate(bc(c, label))
+
+
+@pytest.mark.parametrize(
+    "bcs, layers, reason",
+    [
+        ({"BC_1": {"zone": [1], "type": "wall"}}, 3, "no overset"),
+        ({"BC_1": {"zone": [1], "type": "overset"}}, 0, "positive"),
+    ],
+)
+def test_b16_moving_mesh_halo_layers_dropped(bcs, layers, reason):
+    tree = deck(**bcs)
+    tree["mapping"] = {"moving mesh halo layers": layers}
+    c = run(tree)
+    d = disposition(c, "mapping", "moving mesh halo layers")
+    assert d.kind == "dropped"
+    assert reason in d.reason

@@ -692,6 +692,8 @@ def _mesh_deformation(z: _Zone) -> None:
     z.port(("func",), ("func",), MESH_DEFORMATION)
     for key in MESH_DEFORMATION_KEYS:
         z.move((key,))
+    for leaf in c.v1.leaves_under(z.key, "fixed"):
+        c.drop(leaf, "no solver read it; 'fixed zones' holds zones still")
 
 
 def _unclaimed(c: Conversion, key: str) -> Optional[Leaf]:

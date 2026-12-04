@@ -47,9 +47,17 @@ LOCAL_TIMESTEPPING_REASON = (
     "the pseudo-time loop is implied by steady and dual time stepping"
 )
 INCOMPRESSIBLE_SCHEME_REASON = (
-    "v1 had only the coupled incompressible solver, which read the pseudo-time "
-    "scheme into a Runge-Kutta object it never used"
+    "the v1 incompressible solver read the pseudo-time scheme into a Runge-Kutta "
+    "object it never used"
 )
+LUSGS_KEYS = ("sub iterations", "over relaxation")
+LUSGS_ONLY_REASON = "v1 read it only under the lu-sgs scheme"
+TURBULENCE_SOLVER_REASON = (
+    "v2 always solves the turbulence equations by matrix-free point-implicit sweeps"
+)
+LUSGS_STAGE_REASON = "lu-sgs has no stages; v1 accepted only 1"
+RAMPS = ("viscosity ramp", "relaxation ramp")
+RAMP_REASON = "v1 read the start-up ramps only in the incompressible solver"
 INCOMPRESSIBLE_CFL_REASON = (
     "the v1 incompressible solver marched without a pseudo-time CFL or "
     "multigrid, so it never used this key"
@@ -87,6 +95,8 @@ def convert(c: Conversion) -> None:
     incompressible = c.v1.incompressible
     if c.v1.value(TM, "scheme", "kind") == GTS and not incompressible:
         _global_timestepping(c)
+        _lusgs(c)
+        _ramps(c, incompressible)
         _motion(c, unsteady=True)
         return
     unsteady = _physical_time(c)
@@ -208,16 +218,19 @@ def _pseudo_time(c: Conversion, incompressible: bool) -> None:
     if incompressible:
         _incompressible_scheme(c)
         _incompressible_cfl_and_multigrid(c)
+        _ramps(c, incompressible)
         return
 
     name = _leaf(c, "scheme", "name")
     if name is not None and name.value in EXPLICIT_SCHEME_NAMES:
         if has_overset_boundary(c):
             _explicit_overset_scheme(c, name)
+    _lusgs(c)
     for key in ("name", "stage"):
         leaf = _leaf(c, "scheme", key)
         if leaf is not None and not c.claimed(leaf):
             c.move(leaf, CC + ("scheme", key))
+    _ramps(c, incompressible)
     kind = _leaf(c, "scheme", "kind")
     if kind is not None and kind.value == "local timestepping":
         c.drop(kind, LOCAL_TIMESTEPPING_REASON)
@@ -247,10 +260,18 @@ def _incompressible_scheme(c: Conversion) -> None:
     if not leaves:
         return
     for leaf in leaves:
-        if leaf.path[-1] in ("name", "stage", "class"):
+        if leaf.path[-1] in (
+            "name",
+            "stage",
+            "class",
+            *LUSGS_KEYS,
+            "turbulence solver",
+        ):
             c.drop(leaf, INCOMPRESSIBLE_SCHEME_REASON)
         elif leaf.path[-1] == "kind" and leaf.value == "local timestepping":
             c.drop(leaf, LOCAL_TIMESTEPPING_REASON)
+    if c.v1.value(c.v1.equations, "scheme") == "simple":
+        return
     if _v2_incompressible_default_scheme() == "coupled":
         c.note(
             "convergence control > scheme > name is not written: the v2 default "
@@ -259,6 +280,33 @@ def _incompressible_scheme(c: Conversion) -> None:
         )
     else:
         c.set(CC + ("scheme", "name"), Value("coupled"))
+
+
+def _lusgs(c: Conversion) -> None:
+    lusgs = c.v1.value(TM, "scheme", "name") == "lu-sgs"
+    for key in LUSGS_KEYS:
+        leaf = _leaf(c, "scheme", key)
+        if leaf is None:
+            continue
+        if lusgs:
+            c.move(leaf, CC + ("scheme", key))
+        else:
+            c.drop(leaf, LUSGS_ONLY_REASON)
+    leaf = _leaf(c, "scheme", "turbulence solver")
+    if leaf is not None:
+        c.drop(leaf, TURBULENCE_SOLVER_REASON)
+    stage = _leaf(c, "scheme", "stage")
+    if lusgs and stage is not None:
+        c.drop(stage, LUSGS_STAGE_REASON)
+
+
+def _ramps(c: Conversion, incompressible: bool) -> None:
+    for ramp in RAMPS:
+        for leaf in c.v1.leaves_under(TM, ramp):
+            if incompressible:
+                c.move(leaf, CC + leaf.path[1:])
+            else:
+                c.drop(leaf, RAMP_REASON)
 
 
 def _incompressible_cfl_and_multigrid(c: Conversion) -> None:

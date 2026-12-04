@@ -164,6 +164,8 @@ def _retired_contexts(path: list, raw: list) -> list:
         contexts.append("solver")
     if len(path) == 3 and path[0] == "model":
         contexts.append("model")
+    if len(path) == 3 and path[:2] == ["solver", "numerical_scheme"]:
+        contexts.append("numerical scheme")
     if len(path) > 1 and path[-2] == "output_settings":
         contexts.append("output settings")
     transforms = len(path) > 2 and path[0] == "model" and path[2] == "transforms"
@@ -174,13 +176,11 @@ def _retired_contexts(path: list, raw: list) -> list:
         contexts.append("motion")
         if _tag_after(raw, "motion") == "translating":
             contexts.append("translating")
-    rotating_zone = (
-        len(path) == 5
-        and path[2] == "fluid_zones"
-        and _tag_after(raw, path[3]) == "rotating"
-    )
-    if rotating_zone:
-        contexts.append("rotating zone")
+    fluid_zone = len(path) == 5 and path[2] == "fluid_zones"
+    zone_type = _tag_after(raw, path[3]) if fluid_zone else ""
+    rotating_zone = zone_type == "rotating"
+    if zone_type:
+        contexts.append(f"{zone_type} zone")
     if (
         rotating_zone
         or (motion and _tag_after(raw, "motion") == "rotating")
@@ -188,7 +188,7 @@ def _retired_contexts(path: list, raw: list) -> list:
     ):
         contexts.append("rotation")
     boundary = len(path) > 3 and path[2] == "boundary_conditions"
-    if boundary and _tag_after(raw, path[3]) in ("outflow", "farfield"):
+    if boundary and _tag_after(raw, path[3]) in ("inflow", "outflow", "farfield"):
         contexts.append(_tag_after(raw, path[3]))
     if boundary and len(path) == 6 and path[4] == "target":
         contexts.append("target")
@@ -605,7 +605,7 @@ def format_errors_as_text(
         Configuration validation failed with 1 error:
 
           solver › equations › turbulence › model
-            Must be one of 'sst', 'sas', 'sa-neg', 'sst-transition' or 'spalart-allmaras'.
+            Must be one of 'sst', 'sas', 'sa-neg', 'sst-transition', 'ssg-lrr' or 'spalart-allmaras'.
             Reference: https://docs.zenotech.com/v2026.08.14860/reference/solver/equations/turbulence#model
 
     `data` is the deck, which names each boundary condition's and fluid

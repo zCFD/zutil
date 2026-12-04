@@ -27,7 +27,7 @@ CASES = [
     ["invalid", f"{TESTCASES}/dpw/dpw_base.py"],
     ["missing_sections", f"{DECKS}/missing_sections.py"],
     ["warning_only", f"{TESTCASES}/plate/plate_coarse.py"],
-    ["legacy", f"{TESTCASES}/cavity/buoyancy_cavity.py"],
+    ["legacy", f"{DECKS}/legacy_error.py"],
     ["no_parameters", f"{TESTCASES}/naca0012/batch_stub.py"],
     ["deck_raises", f"{TESTCASES}/turbine/turbine_bet.py"],
     ["missing_file", "does_not_exist.py"],

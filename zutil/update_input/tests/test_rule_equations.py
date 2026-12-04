@@ -182,7 +182,6 @@ def test_E3_compressible_scheme_block_moves_every_key():
         "freeze limiter cycle": 500,
         "roe low dissipation sensor": "NTS",
         "roe dissipation sensor minimum": 0.1,
-        "roe entropy fix coefficient": 0.002,
         "permit backward difference during reconstruction": True,
         "gradient": "least-squares",
     }
@@ -212,6 +211,23 @@ def test_E3_limiter_v2_also_names_moves_unchanged(name):
     c = convert(with_equation("euler", {"order": "second", "limiter": name}))
     assert isinstance(c.v2[NS + ("limiter",)], Source)
     assert kinds(c)[("euler", "limiter")].kind == "moved"
+    validate(c)
+
+
+def test_E3_lpumuscl_is_respelled_to_muscl():
+    c = convert(
+        with_equation("euler", {"order": "second", "reconstruction": "lpumuscl"})
+    )
+    assert shown(c, NS + ("reconstruction",)) == "muscl"
+    assert kinds(c)[("euler", "reconstruction")].kind == "respelled"
+    validate(c)
+
+
+@pytest.mark.parametrize("name", ["muscl", "umuscl"])
+def test_E3_reconstruction_v2_also_names_moves_unchanged(name):
+    c = convert(with_equation("euler", {"order": "second", "reconstruction": name}))
+    assert isinstance(c.v2[NS + ("reconstruction",)], Source)
+    assert kinds(c)[("euler", "reconstruction")].kind == "moved"
     validate(c)
 
 
@@ -447,40 +463,27 @@ def test_E9_over_relaxed_is_respelled_and_others_move_unchanged():
         validate(c)
 
 
-def test_E9_roe_entropy_fix_coefficient_at_default_is_dropped():
+@pytest.mark.parametrize(
+    "equation, extra",
+    [
+        ("euler", {}),
+        ("rans", {"turbulence": {"model": "sst"}}),
+        ("incomp rans", {"turbulence": {"model": "sst"}}),
+        ("incomp les", {"turbulence": {"les": "none"}}),
+    ],
+)
+@pytest.mark.parametrize("value", [0.001, 0.01])
+def test_E3_roe_entropy_fix_coefficient_is_dropped(equation, extra, value):
     params = with_equation(
-        "incomp rans",
-        {
-            "order": "second",
-            "roe entropy fix coefficient": 0.001,
-            "turbulence": {"model": "sst"},
-        },
+        equation,
+        {"order": "second", "roe entropy fix coefficient": value, **extra},
     )
     c = convert(params)
-    gone = kinds(c)[("incomp rans", "roe entropy fix coefficient")]
+    gone = kinds(c)[(equation, "roe entropy fix coefficient")]
     assert gone.kind == "dropped"
-    assert "default" in gone.reason
+    assert "no solver reads" in gone.reason
+    assert NS + ("roe entropy fix coefficient",) not in c.v2
     assert not c.unclaimed()
-
-
-def test_E9_roe_entropy_fix_coefficient_off_default_is_unclaimed():
-    params = with_equation(
-        "incomp les",
-        {
-            "order": "second",
-            "roe entropy fix coefficient": 0.01,
-            "turbulence": {"les": "none"},
-        },
-    )
-    c = convert(params)
-    assert unclaimed(c) == {("incomp les", "roe entropy fix coefficient")}
-
-
-def test_E9_compressible_roe_entropy_fix_coefficient_moves():
-    c = convert(
-        with_equation("euler", {"order": "first", "roe entropy fix coefficient": 0.01})
-    )
-    assert shown(c, NS + ("roe entropy fix coefficient",)) == 0.01
 
 
 def test_E10_material_air_and_viscous_block():
@@ -673,3 +676,214 @@ def test_foreign_keys_are_never_read_or_claimed():
     params["IC_1"] = {"temperature": 300.0}
     c = convert(params)
     assert unclaimed(c) == {("time marching", "cycles"), ("ic 1", "temperature")}
+
+
+def dropped(c, *path):
+    disposition = kinds(c)[path]
+    assert disposition.kind == "dropped"
+    return disposition.reason
+
+
+def low_diss_rans(**keys):
+    block = {
+        "order": "second",
+        "inviscid flux scheme": "Roe low diss",
+        "turbulence": {"model": "sst"},
+    }
+    block.update(keys)
+    return with_equation("rans", block)
+
+
+def test_E3_hllc_low_diss_is_respelled():
+    c = convert(low_diss_rans(**{"inviscid flux scheme": "HLLC low diss"}))
+    assert shown(c, NS + ("inviscid flux scheme",)) == "hllc low-diss"
+    assert kinds(c)[("rans", "inviscid flux scheme")].kind == "respelled"
+    validate(c)
+
+
+def test_E3_unprefixed_sensor_names_move_to_the_roe_names():
+    c = convert(
+        low_diss_rans(
+            **{
+                "low dissipation sensor": "DES",
+                "dissipation sensor minimum": 0.2,
+                "low dissipation sensor parameter": "velocity divergence/vorticity",
+            }
+        )
+    )
+    assert tree(c, NS) == {
+        "order": "second",
+        "inviscid flux scheme": "roe low-diss",
+        "roe low dissipation sensor": "DES",
+        "roe dissipation sensor minimum": 0.2,
+        "roe low dissipation sensor parameter": "velocity divergence/vorticity",
+    }
+    assert kinds(c)[("rans", "low dissipation sensor")].kind == "respelled"
+    assert unclaimed(c) == set()
+    validate(c)
+
+
+def test_E3_prefixed_sensor_parameter_moves_unchanged():
+    c = convert(low_diss_rans(**{"roe low dissipation sensor parameter": "velocity"}))
+    assert shown(c, NS + ("roe low dissipation sensor parameter",)) == "velocity"
+    assert kinds(c)[("rans", "roe low dissipation sensor parameter")].kind == "moved"
+    validate(c)
+
+
+def test_E3_both_sensor_spellings_keep_the_roe_name():
+    c = convert(
+        low_diss_rans(
+            **{"roe low dissipation sensor": "FD", "low dissipation sensor": "NTS"}
+        )
+    )
+    assert shown(c, NS + ("roe low dissipation sensor",)) == "FD"
+    assert "roe low dissipation sensor" in dropped(c, "rans", "low dissipation sensor")
+
+
+def les_cfl_rans(hybrid, total, step):
+    params = with_equation(
+        "rans",
+        {
+            "order": "second",
+            "turbulence": {
+                "model": "sst",
+                "les": hybrid,
+                "les cfl limit": 1.0,
+                "les cfl width": 0.1,
+            },
+        },
+    )
+    params["time marching"] = {"unsteady": {"total time": total, "time step": step}}
+    return params
+
+
+def test_E6_les_cfl_shield_moves_on_a_time_accurate_ddes_run():
+    c = convert(les_cfl_rans("DDES", 1.0, 0.01))
+    assert shown(c, EQ + ("turbulence", "les cfl limit")) == 1.0
+    assert shown(c, EQ + ("turbulence", "les cfl width")) == 0.1
+
+
+def test_E6_les_cfl_shield_is_dropped_on_a_steady_run():
+    c = convert(les_cfl_rans("DDES", 1.0, 1.0))
+    reason = dropped(c, "rans", "turbulence", "les cfl limit")
+    assert "time-accurate" in reason
+    assert EQ + ("turbulence", "les cfl limit") not in c.v2
+
+
+@pytest.mark.parametrize("hybrid", ["none", "SAS"])
+def test_E6_les_cfl_shield_is_dropped_without_des(hybrid):
+    c = convert(les_cfl_rans(hybrid, 1.0, 0.01))
+    assert "DES" in dropped(c, "rans", "turbulence", "les cfl width")
+
+
+def simple_viscous(scheme):
+    return with_equation(
+        "incomp viscous",
+        {
+            "order": "second",
+            "solve energy": True,
+            "scheme": scheme,
+            "pressure relax": 0.2,
+            "pin pressure": True,
+            "pressure regularisation": 0.01,
+            "pressure correction limit": 2.0,
+        },
+    )
+
+
+def test_E9_simple_scheme_keys_move_to_the_convergence_scheme():
+    c = convert(simple_viscous("simple"))
+    assert tree(c, CS) == {
+        "name": "simple",
+        "pressure relax": 0.2,
+        "pin pressure": True,
+        "pressure regularisation": 0.01,
+        "pressure correction limit": 2.0,
+    }
+    assert shown(c, EQ + ("solve energy",)) is True
+    assert unclaimed(c) == set()
+
+
+def test_E9_simple_keys_on_a_coupled_deck_are_dropped():
+    c = convert(simple_viscous("coupled"))
+    assert tree(c, CS) == {"name": "coupled"}
+    for key in ("pressure relax", "pin pressure"):
+        assert "simple" in dropped(c, "incomp viscous", key)
+
+
+def thermal_deck(gravity, energy):
+    params = with_equation(
+        "incomp viscous", {"order": "second", "solve energy": energy}
+    )
+    params["air"] = {"gravity": gravity, "thermal expansion coeff": 0.003}
+    return params
+
+
+def test_E10_thermal_expansion_moves_with_energy_under_gravity():
+    c = convert(thermal_deck([0.0, 0.0, -9.81], True))
+    assert shown(c, FP + ("thermal expansion coeff",)) == 0.003
+
+
+@pytest.mark.parametrize(
+    "gravity, energy", [([0.0, 0.0, -9.81], False), ([0.0, 0.0, 0.0], True)]
+)
+def test_E10_thermal_expansion_is_dropped_without_buoyancy(gravity, energy):
+    c = convert(thermal_deck(gravity, energy))
+    assert "buoyancy" in dropped(c, "air", "thermal expansion coeff")
+
+
+def test_a_deck_with_the_low_dissipation_settings_converts_and_validates(
+    tmp_path, stand_in_mesh
+):
+    from zutil.update_input.convert import convert_deck
+
+    deck = tmp_path / "low_dissipation_des.py"
+    deck.write_text((DECKS / deck.name).read_text())
+    result = convert_deck(deck, stand_in_mesh(tmp_path / "m.h5"))
+    assert result.conversion.decisions == []
+    assert result.validated is True
+    assert "unconverted v1 keys" not in result.text
+
+
+@pytest.mark.parametrize("v1, v2", [("zero", "zero"), ("revert", "no update")])
+def test_E3_turbulence_limiter_moves_on_rans(v1, v2):
+    c = convert(
+        with_equation(
+            "rans",
+            {
+                "order": "second",
+                "turbulence limiter": v1,
+                "turbulence": {"model": "sst"},
+            },
+        )
+    )
+    assert shown(c, NS + ("turbulence limiter",)) == v2
+    validate(c)
+
+
+def test_E3_turbulence_limiter_is_dropped_without_turbulence():
+    c = convert(
+        with_equation("viscous", {"order": "second", "turbulence limiter": "zero"})
+    )
+    assert "turbulence variables" in dropped(c, "viscous", "turbulence limiter")
+
+
+@pytest.mark.parametrize(
+    "equation, gravity, reason",
+    [
+        ("incomp viscous", [0.0, 0.0, -9.81], "no Coriolis"),
+        ("viscous", [0.0, 0.0, 0.0], "non-zero gravity"),
+    ],
+)
+def test_E10_latitude_is_dropped_where_v1_ignored_it(equation, gravity, reason):
+    params = with_equation(equation, {"order": "second"})
+    params["air"] = {"gravity": gravity, "latitude": 52.0}
+    c = convert(params)
+    assert reason in dropped(c, "air", "latitude")
+
+
+def test_E10_latitude_on_a_compressible_deck_with_gravity_is_decide():
+    params = with_equation("viscous", {"order": "second"})
+    params["air"] = {"gravity": [0.0, 0.0, -9.81], "latitude": 52.0}
+    c = convert(params)
+    assert any(d.v2_path == FP + ("latitude",) for d in c.decisions)
