@@ -343,6 +343,22 @@ def _collar(**fringes):
     return _config({"base": ({}, None), "collar": (fringes, None)})
 
 
+def test_connections_name_models_spelt_with_spaces():
+    config = _config(
+        {
+            "Rotor Mesh": ({"slide": _sliding("Stator Mesh", "slide")}, None),
+            "Stator Mesh": (
+                {
+                    "slide": _sliding("Rotor Mesh", "slide"),
+                    "fringe": _overset(["Rotor Mesh"]),
+                },
+                None,
+            ),
+        }
+    )
+    assert _section_errors(config) == []
+
+
 def _halos(value=None, zones=(10,)):
     bc = {"zones": list(zones), "type": "interface", "kind": "overset"}
     if value is not None:

@@ -279,7 +279,6 @@ class TestOversetConnectionNormalisation:
 
 RATIO_CASES = [
     ("inflow", "pressure", "total_temperature_ratio", {}),
-    ("inflow", "pressure", "static_pressure_ratio", {}),
     ("inflow", "massflow", "total_temperature_ratio", {"mass_flow_rate": 2.0}),
     ("inflow", "massflow", "mass_flow_ratio", {"total_temperature_ratio": 1.0}),
     ("outflow", "massflow", "mass_flow_ratio", {}),
@@ -320,8 +319,8 @@ class TestRatiosNeedAReference:
         assert bc.total_temperature_ratio == 1.0
 
     def test_standalone_boundary_condition_defers_the_rule_to_the_deck(self):
-        bc = PressureInflowBoundary(zones=[0], static_pressure_ratio=0.9)
-        assert bc.static_pressure_ratio == 0.9
+        bc = PressureInflowBoundary(zones=[0], total_temperature_ratio=0.9)
+        assert bc.total_temperature_ratio == 0.9
 
 
 MASSFLOW_TEMPERATURE = {
@@ -332,7 +331,8 @@ MASSFLOW_TEMPERATURE = {
 
 class TestMassFlowRateOrRatio:
     """At most one of 'mass flow rate' and 'mass flow ratio', and the
-    compressible solver aborts on a massflow boundary with neither."""
+    compressible solver aborts on a massflow boundary with neither. The
+    incompressible solver reads only 'mass flow rate', so it needs that one."""
 
     @pytest.mark.parametrize("bc_type", ["inflow", "outflow"])
     def test_rate_only_accepted(self, bc_type):
@@ -386,11 +386,45 @@ class TestMassFlowRateOrRatio:
         ) in message
 
     @pytest.mark.parametrize("bc_type", ["inflow", "outflow"])
-    def test_neither_set_accepted_for_incompressible(self, bc_type):
+    def test_rate_required_for_incompressible(self, bc_type):
+        with pytest.raises(ValidationError) as info:
+            ZCFDInputModelBase.model_validate(
+                _incompressible_deck({"type": bc_type, "kind": "massflow"})
+            )
+        assert (
+            "'mass flow rate' is required when solver.solver settings.type is "
+            "'incompressible'"
+        ) in str(info.value)
+
+    @pytest.mark.parametrize("bc_type", ["inflow", "outflow"])
+    def test_ratio_rejected_for_incompressible(self, bc_type):
+        with pytest.raises(ValidationError) as info:
+            ZCFDInputModelBase.model_validate(
+                _incompressible_deck(
+                    {
+                        "type": bc_type,
+                        "kind": "massflow",
+                        "reference": "IC_1",
+                        "mass_flow_ratio": 0.5,
+                    }
+                )
+            )
+        message = str(info.value)
+        assert (
+            "'mass flow ratio' only applies when reference is set and "
+            "solver.solver settings.type is 'compressible'"
+        ) in message
+        assert "'mass flow rate' is required" in message
+
+    @pytest.mark.parametrize("bc_type", ["inflow", "outflow"])
+    def test_rate_accepted_for_incompressible(self, bc_type):
         model = ZCFDInputModelBase.model_validate(
-            _incompressible_deck({"type": bc_type, "kind": "massflow"})
+            _incompressible_deck(
+                {"type": bc_type, "kind": "massflow", "mass_flow_rate": 2.0}
+            )
         )
-        assert model.model["base"].boundary_conditions["under_test"].kind == "massflow"
+        bc = model.model["base"].boundary_conditions["under_test"]
+        assert bc.mass_flow_rate == 2.0
 
 
 class TestMassFlowIsPositive:
@@ -517,6 +551,62 @@ class TestDefaultInflowKind:
             _incompressible_deck({"type": "inflow", "kind": "default"})
         )
         assert model.model["base"].boundary_conditions["under_test"].kind == "default"
+
+
+class TestPressureInflowKind:
+    """The incompressible solver has no total-pressure inlet: it reads a
+    'pressure' inflow as a velocity inlet and ignores its ratios."""
+
+    def test_compressible_is_accepted(self):
+        assert _accepted({"type": "inflow", "kind": "pressure"}).kind == "pressure"
+
+    def test_incompressible_is_rejected_naming_the_kinds_to_use(self):
+        with pytest.raises(ValidationError) as info:
+            ZCFDInputModelBase.model_validate(
+                _incompressible_deck(
+                    {"type": "inflow", "kind": "pressure", "reference": "IC_1"}
+                )
+            )
+        assert (
+            "'kind': 'pressure' only applies when solver.solver settings.type is "
+            "'compressible'; an incompressible inflow is kind 'default' or 'massflow'"
+        ) in str(info.value)
+
+
+RADIAL_OUTFLOW = {
+    "type": "outflow",
+    "kind": "radial pressure gradient",
+    "reference": "IC_1",
+    "reference_radius": 1.0,
+}
+
+
+class TestRadialPressureGradientOutflowKind:
+    """The incompressible outflow kernel has no radial-pressure-gradient
+    branch, so it would leave the halo unset."""
+
+    def test_compressible_is_accepted(self):
+        assert _accepted(RADIAL_OUTFLOW).kind == "radial pressure gradient"
+
+    def test_radial_equilibrium_defaults_to_solid_body(self):
+        assert _accepted(RADIAL_OUTFLOW).radial_equilibrium == "solid body"
+
+    def test_swirl_radial_equilibrium_is_accepted(self):
+        outlet = _accepted({**RADIAL_OUTFLOW, "radial_equilibrium": "swirl"})
+        assert outlet.radial_equilibrium == "swirl"
+
+    def test_unknown_radial_equilibrium_is_rejected(self):
+        with pytest.raises(ValidationError):
+            _accepted({**RADIAL_OUTFLOW, "radial_equilibrium": "free vortex"})
+
+    def test_incompressible_is_rejected_naming_the_kinds_to_use(self):
+        with pytest.raises(ValidationError) as info:
+            ZCFDInputModelBase.model_validate(_incompressible_deck(RADIAL_OUTFLOW))
+        assert (
+            "'kind': 'radial pressure gradient' only applies when "
+            "solver.solver settings.type is 'compressible'; an incompressible "
+            "outflow is kind 'pressure' or 'massflow'"
+        ) in str(info.value)
 
 
 class TestMassFlowInflowTotalTemperature:
@@ -676,18 +766,34 @@ class TestWallThermalState:
             )
 
 
+MOST_WALL = {"type": "wall", "kind": "most", "most": {"roughness_length": 0.1}}
+
+
 class TestMostWall:
-    """A 'most' block exists exactly on kind: 'most' walls."""
+    """A 'most' block exists exactly on kind: 'most' walls, and only the
+    incompressible solver has a MOST wall kernel."""
 
     def test_most_wall_with_block_accepted(self):
-        bc = _accepted(
-            {"type": "wall", "kind": "most", "most": {"roughness_length": 0.1}}
-        )
+        model = ZCFDInputModelBase.model_validate(_incompressible_deck(MOST_WALL))
+        bc = model.model["base"].boundary_conditions["under_test"]
         assert bc.most.roughness_length == 0.1
 
     def test_most_wall_without_block_rejected(self):
-        message = _rejected({"type": "wall", "kind": "most"})
-        assert "most: 'most' is required when kind is 'most'" in message
+        with pytest.raises(ValidationError) as info:
+            ZCFDInputModelBase.model_validate(
+                _incompressible_deck({"type": "wall", "kind": "most"})
+            )
+        assert "'most' is required when kind is 'most'" in str(info.value)
+
+    def test_compressible_rejects_most_wall(self):
+        """The compressible solver builds no kernel for a MOST wall, so its
+        ghost cells would never be set."""
+        message = _rejected(MOST_WALL)
+        assert (
+            "'kind': 'most' only applies when solver.solver settings.type is "
+            "'incompressible'; a compressible wall is kind 'slip', 'no slip' or "
+            "'wall function'"
+        ) in message
 
     @pytest.mark.parametrize("kind", ["slip", "no slip", "wall function"])
     def test_block_on_another_kind_rejected(self, kind):

@@ -43,7 +43,7 @@ def _rans_config(turbulence_limiter):
                 "IC_1": {
                     "temperature": 300.0,
                     "pressure": 101325.0,
-                    "reynolds_no": 1.0e6,
+                    "viscosity": 1.8e-5,
                 },
             },
             "initialisation": {"initial_conditions": "IC_1"},
@@ -72,6 +72,19 @@ def _rans_config(turbulence_limiter):
             }
         },
     }
+
+
+class TestReconstructionValues(object):
+    """The schema offers only the reconstructions the solver implements."""
+
+    @pytest.mark.parametrize("name", ["muscl", "umuscl"])
+    def test_implemented_reconstruction_accepted(self, name):
+        scheme = FVCompressibleEulerNumericalScheme(reconstruction=name)
+        assert scheme.reconstruction == name
+
+    def test_lpumuscl_rejected(self):
+        with pytest.raises(ValidationError):
+            FVCompressibleEulerNumericalScheme(reconstruction="lpumuscl")
 
 
 class TestLimiterCanonicalSpelling(object):
@@ -180,9 +193,13 @@ class TestTurbulenceLimiterVocabulary(object):
         scheme = FVCompressibleRANSNumericalScheme(turbulence_limiter="zero")
         assert scheme.turbulence_limiter == "zero"
 
-    def test_zero_accepted_incompressible(self):
-        scheme = FVIncompressibleRANSNumericalScheme(turbulence_limiter="zero")
-        assert scheme.turbulence_limiter == "zero"
+    def test_rejected_incompressible(self):
+        """The incompressible solver never reads turbulence_limiter."""
+        import typing
+
+        for value in typing.get_args(turbulence_limiter_types):
+            with pytest.raises(ValidationError):
+                FVIncompressibleRANSNumericalScheme(turbulence_limiter=value)
 
     def test_no_update_accepted(self):
         scheme = FVCompressibleRANSNumericalScheme(turbulence_limiter="no update")

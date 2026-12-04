@@ -2,19 +2,20 @@
 
 Keys are ``(context, name)``. ``name`` is a type tag or a setting in schema
 spelling. ``context`` is where the error sits: ``"fluid zone"`` for a fluid
-zone's type, ``"solver"`` for a setting of the solver block, ``"model"`` for
+zone's type, ``"solver"`` for a setting of the solver block, ``"numerical scheme"`` for a
+setting of its ``numerical_scheme``, ``"model"`` for
 a setting of a model, ``"transforms"`` for a setting of a model's
 ``transforms``, ``"motion"`` for its ``motion``, ``"translating"`` for a
-translating ``motion``, ``"rotating zone"`` for a rotating fluid zone,
-``"rotation"`` for any rotation block, ``"outflow"`` for an outflow boundary
-condition, ``"farfield"`` for a farfield boundary condition, ``"target"`` for a
-farfield's ``target``, ``"target alpha"`` for its ``alpha``, ``"output
-settings"`` for a setting of any ``output_settings``, and ``"*"`` for
-anywhere. In the text, ``{owner}`` is the name of the entry holding the error
+translating ``motion``, ``"<type> zone"`` for a fluid zone of that type,
+``"rotation"`` for any rotation block, ``"inflow"`` for an inflow boundary
+condition, ``"outflow"`` for an outflow boundary condition, ``"farfield"`` for
+a farfield boundary condition, ``"target"`` for a farfield's ``target``,
+``"target alpha"`` for its ``alpha``, ``"output settings"`` for a setting of
+any ``output_settings``, and ``"*"`` for anywhere. In the text, ``{owner}`` is the name of the entry holding the error
 and ``{key}`` the setting as decks spell it.
 """
 
-from .callables import PLACEMENT
+from .callables import MOMENTUM_SOURCE, PLACEMENT
 from .motion_schemas import ROTATION_SETTINGS, TRANSLATION_SETTINGS
 
 _ORIGIN = (
@@ -85,6 +86,14 @@ RETIRED_SETTINGS = {
         '"overset", "create overset halos": ...}}. Every overset interface on '
         "one model gives the same value."
     ),
+    ("numerical scheme", "roe_entropy_fix_coefficient"): (
+        "'roe entropy fix coefficient' is not a setting of 'numerical scheme': "
+        "no solver read it. The Roe entropy fix is set by 'entropy fix'."
+    ),
+    ("numerical scheme", "viscous_time_step_factor"): (
+        "'viscous time step factor' is not a setting of 'numerical scheme': "
+        "no solver read it."
+    ),
     ("model", "motion"): (
         "Model '{owner}' sets 'motion', which is not a setting of a model: a "
         "mesh's motion is given in its 'transforms', as "
@@ -122,16 +131,46 @@ RETIRED_SETTINGS = {
         "functions. Give 'velocity', the full value in m/s, and 'ramp time', "
         "the seconds to reach it from rest."
     ),
+    ("*", "turbulence_solver"): (
+        "'turbulence solver' is no longer a setting: under 'lu-sgs' and 'mf-gmres' the "
+        "turbulence equations are always solved by matrix-free point-implicit sweeps. "
+        "Remove it. The number of sweeps is 'sub iterations' under 'lu-sgs' and "
+        "'turbulence sweeps' under 'mf-gmres'."
+    ),
     ("*", "centre"): _ORIGIN,
     ("rotation", "center"): _ORIGIN,
     ("translating", "rotate_nodes"): (
         "'rotate nodes' is not a setting of translating 'motion': a translating "
         "mesh always moves its nodes."
     ),
+    **{
+        ("disc zone", name): (
+            "Disc '{owner}' sets '{key}', which is not a setting of a disc: no "
+            f"solver read it. {replacement}"
+        )
+        for name, replacement in (
+            ("thrust_coefficient", "The thrust coefficient is set in 'model'."),
+            ("tip_speed_ratio", "The tip speed ratio is set in 'controller'."),
+            (
+                "disc_area",
+                "The disc area follows from the inner and outer radius in 'geometry'.",
+            ),
+            (
+                "reference_density",
+                "The disc takes its density from the reference conditions.",
+            ),
+        )
+    },
     ("outflow", "total_temperature_ratio"): (
         "Outflow '{owner}' sets '{key}', which is not a setting of an outflow: "
         "the solver sets no temperature at an outlet. Total temperature is set "
         "on an inflow."
+    ),
+    ("inflow", "static_pressure_ratio"): (
+        "Inflow '{owner}' sets '{key}', which is not a setting of an inflow: "
+        "a pressure inflow takes its static pressure from the interior flow, or "
+        "from 'mach' with the total pressure ratio. A static pressure ratio is "
+        "set on an outflow."
     ),
     ("farfield", "driver"): (
         "Farfield '{owner}' sets 'driver', which is not a setting of a farfield: "
@@ -163,6 +202,18 @@ RETIRED_SETTINGS = {
     ("rotating zone", "move_mesh"): _STILL_MESH,
     ("rotating zone", "ramp"): _FULL_RATE,
     ("rotating zone", "ramp_time"): _FULL_RATE,
+    ("*", "eps"): (
+        "'eps' is not a setting: the only WALE model constant is 'cw'. Delete it."
+    ),
+    ("*", "wall_damping"): (
+        "'wall damping' is not a setting: no LES model takes a wall-damping "
+        "option. Delete it."
+    ),
+    ("momentum zone", "source"): (
+        "Fluid zone '{owner}' sets 'source', which is not a setting of a "
+        "momentum zone: no solver read it. Give the source as 'func', a function "
+        f"{MOMENTUM_SOURCE.definition('drive')}."
+    ),
     ("rotating zone", "definition"): (
         "'definition' is not a setting of a rotating fluid zone: it selects its "
         "cells with 'cell zones', the mesh cell zone numbers, as "

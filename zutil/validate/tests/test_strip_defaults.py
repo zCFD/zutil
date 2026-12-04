@@ -120,24 +120,6 @@ class TestModerate:
             "first_order_cycles": 0,
         }
 
-    def test_a_field_advanced_only_in_the_compressible_variant(self):
-        compressible = strip_defaults(
-            _compressible({"order": "second", "viscous time step factor": 1.0}),
-            "moderate",
-        )
-        incompressible = strip_defaults(
-            _incompressible({"order": "second", "viscous_time_step_factor": 1.0}),
-            "moderate",
-        )
-        assert (
-            "viscous_time_step_factor"
-            not in (compressible["solver"]["numerical_scheme"])
-        )
-        assert (
-            incompressible["solver"]["numerical_scheme"]["viscous_time_step_factor"]
-            == 1.0
-        )
-
 
 class TestUnchanged:
     def test_none_strips_nothing(self):

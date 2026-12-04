@@ -66,8 +66,7 @@ BOUNDARY_ATTRS = {
     "_inflow_boundary_path": "inflow",
     "_outflow_boundary_path": "outflow",
     "_overset_boundary_path": "overset",
-    # Also check _overset_path (naming inconsistency in zCFD_Result)
-    "_overset_path": "overset",
+    "_sliding_boundary_path": "sliding",
 }
 
 # A curated colour palette for distinguishing meshes (RGB, 0-1 range).

@@ -46,7 +46,7 @@ def _config(base_state, initialisation=None):
                     "temperature": 250.0,
                     "pressure": 90000.0,
                     "v": [0.0, 0.0, 0.0],
-                    "reynolds_no": 100.0,
+                    "viscosity": 1.8e-5,
                 },
             },
             "initialisation": initialisation or {"initial_conditions": "ic_1"},

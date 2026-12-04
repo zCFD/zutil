@@ -13,7 +13,18 @@ import re
 from typing import Any, Optional
 
 from ._labels import bc_labels, ic_label, move_ic_name
-from ..model import Conversion, Expr, Leaf, Source, V2Path, Value, norm_key
+from ..model import (
+    Conversion,
+    Expr,
+    Leaf,
+    Placeholder,
+    Source,
+    V2Path,
+    Value,
+    norm_key,
+)
+
+DEFAULT_GAS_CONSTANT = 287.0
 
 OWNS = [
     "bc *",
@@ -48,7 +59,7 @@ MODAL_KEYS = {
     "newmark delta": "newmark delta",
     "update frequency": "update frequency",
 }
-MODAL_RBF_KEYS = ("basis", "base point fraction")
+MODAL_RBF_KEYS = ("basis", "base point fraction", "fixed zones")
 MODAL_IDW_KEYS = (
     "power",
     "n nearest",
@@ -354,6 +365,15 @@ def _inflow_kind(c: Conversion, label: str) -> None:
             reason="v1 treated every compressible inflow that was not massflow as pressure",
         )
         return
+    if leaf.value == "pressure" and c.v1.incompressible:
+        c.move(
+            leaf,
+            path,
+            Value("default"),
+            respelled=True,
+            reason="v1 treated every incompressible inflow that was not massflow as a velocity inlet",
+        )
+        return
     c.move(leaf, path)
 
 
@@ -497,12 +517,53 @@ def _sponge(c: Conversion, labels: list[str]) -> None:
         return
     for leaf in leaves:
         tail = ("sponge layer damping",) + leaf.path[1:]
+        if leaf.path[-1] == norm_key("damping factor"):
+            placeholder = _damping_factor(c, leaf, _bc_path(c, farfields[0], *tail))
+            for label in farfields[1:]:
+                c.also(leaf, _bc_path(c, label, *tail), placeholder)
+            continue
         c.move(leaf, _bc_path(c, farfields[0], *tail))
         for label in farfields[1:]:
             c.also(leaf, _bc_path(c, label, *tail))
     c.note(
         "v1 sets one sponge layer for the whole deck; it is written on every "
         f"farfield boundary condition: {', '.join(farfields)}."
+    )
+
+
+def _time_scale(c: Conversion) -> Optional[float]:
+    reference = c.v1.value("reference")
+    if not isinstance(reference, str):
+        return None
+    temperature = c.v1.leaf(reference, "temperature")
+    if temperature is None:
+        return None
+    material = c.v1.value("material")
+    gas_constant = (
+        c.v1.leaf(material, "gas constant") if isinstance(material, str) else None
+    )
+    r = gas_constant.value if gas_constant is not None else DEFAULT_GAS_CONSTANT
+    return (r * temperature.value) ** 0.5
+
+
+def _damping_factor(c: Conversion, leaf: Leaf, path: V2Path) -> Placeholder:
+    scale = _time_scale(c)
+    rescaled = (
+        f"{leaf.value * scale:.6g}, which keeps the v1 damping"
+        if scale is not None and isinstance(leaf.value, (int, float))
+        else "the v1 value times sqrt(R T), which keeps the v1 damping"
+    )
+    return c.decide(
+        [leaf],
+        path,
+        "What sponge damping rate, in 1/s, should the farfield take?",
+        (f"{_text(leaf)}, which damps less than v1 did", rescaled),
+        (
+            "v1 applied 'damping factor' as a rate in the compressible solver's "
+            "non-dimensional time; v2 reads it in 1/s. The same number damps "
+            "sqrt(R T) times less in v2, with R the gas constant and T the "
+            "reference temperature, on a mesh in metres."
+        ),
     )
 
 
@@ -619,6 +680,11 @@ def _modal_model(
                 )
             continue
         c.move(leaf, fsi + (v2_key,), respelled=v1_key != v2_key)
+    if transform == "idw":
+        for v1_key in ("basis", "base point fraction"):
+            leaf = c.v1.leaf(*keys, v1_key)
+            if leaf is not None:
+                c.drop(leaf, "only the RBF transforms read it")
     if c.v1.has(*keys, "forcing"):
         state = fsi + ("harmonic initial state",)
         force = c.v1.leaf(*keys, "forcing", "force")
@@ -711,6 +777,25 @@ def _mapping(c: Conversion, labels: list[str]) -> None:
             c.move(layers, _bc_path(c, overset[0], "additional active layers"))
             for label in overset[1:]:
                 c.also(layers, _bc_path(c, label, "additional active layers"))
+    _halo_layers(c, labels)
+    verbose = c.v1.leaf("mapping", "verbose logging")
+    if verbose is not None:
+        c.drop(verbose, "v2 has no verbose mapping log")
     order = c.v1.leaf("mapping", "idw from cells order")
     if order is not None and order.value == 0:
         c.drop(order, "0 is the default")
+
+
+def _halo_layers(c: Conversion, labels: list[str]) -> None:
+    layers = c.v1.leaf("mapping", "moving mesh halo layers")
+    if layers is None:
+        return
+    overset = [lb for lb in labels if _type(c, lb) == "overset"]
+    if not overset:
+        c.drop(layers, "the deck has no overset interface")
+    elif not isinstance(layers.value, int) or layers.value <= 0:
+        c.drop(layers, "v1 read only a positive count; 0 is the v2 default")
+    else:
+        c.move(layers, _bc_path(c, overset[0], "moving mesh halo layers"))
+        for label in overset[1:]:
+            c.also(layers, _bc_path(c, label, "moving mesh halo layers"))

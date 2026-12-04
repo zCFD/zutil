@@ -239,7 +239,24 @@ what: The Wall-Adapting Local Eddy-viscosity model.
 ### deardorff
 
 what: The Deardorff 1.5-order closure, which transports the subgrid turbulent kinetic energy $e$ and limits the mixing length under stable stratification. The eddy viscosity is $0.1\,l\sqrt{e}$ and the heat diffusivity is $(1 + 2l/\Delta)$ times it.
-when: For stratified atmospheric boundary layers with the incompressible solver. The compressible solver does not implement it.
+when: For stratified atmospheric boundary layers with the incompressible solver. The compressible solver rejects it.
+
+# CompressibleLESModel
+
+## les
+
+fingerprint: pending
+guide: /guide/choosing/choosing-a-turbulence-model#les
+was: reference/solver/equations/turbulence#eps
+was: reference/solver/equations/turbulence#wall-damping
+
+### none
+
+what: Implicit LES (no explicit SGS model).
+
+### wale
+
+what: The Wall-Adapting Local Eddy-viscosity model.
 
 # IncompressibleEquationsOptions
 

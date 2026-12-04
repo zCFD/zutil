@@ -346,7 +346,7 @@ def test_t6_incompressible_dual_time_stepping():
     assert under(c, *CC) == {"cycles": 5}
 
 
-def test_t6_incompressible_scheme_is_dropped_because_v1_ran_only_coupled():
+def test_t6_incompressible_pseudo_time_scheme_is_dropped_as_v1_never_used_it():
     c = run(
         {
             **INCOMP,
@@ -365,7 +365,7 @@ def test_t6_incompressible_scheme_is_dropped_because_v1_ran_only_coupled():
     for key in ("name", "stage"):
         d = disposition(c, "time marching", "scheme", key)
         assert d.kind == "dropped"
-        assert "only the coupled incompressible solver" in d.reason
+        assert "Runge-Kutta object it never used" in d.reason
     assert disposition(c, "time marching", "scheme", "kind").kind == "dropped"
     assert not any(p[:3] == CC + ("scheme",) for p in c.v2)
     assert any("'coupled'" in n.text for n in c.notes)
@@ -963,3 +963,72 @@ def test_t10_multigrid_keys_without_levels_are_dropped():
     assert d.kind == "dropped"
     assert "one level" in d.reason
     assert under(c, *MG) == {}
+
+
+def test_t7_lusgs_sweep_keys_move_and_turbulence_solver_is_dropped():
+    c = run(
+        tm(
+            **steady_tm(),
+            scheme={
+                "name": "lu-sgs",
+                "sub iterations": 3,
+                "over relaxation": 1.5,
+                "turbulence solver": "amg",
+            },
+            cycles=100,
+        )
+    )
+    assert under(c, *CC, "scheme") == {
+        "name": "lu-sgs",
+        "sub iterations": 3,
+        "over relaxation": 1.5,
+    }
+    d = disposition(c, "time marching", "scheme", "turbulence solver")
+    assert d.kind == "dropped"
+    assert "matrix-free" in d.reason
+    assert c.unclaimed() == []
+    validate_compressible(c)
+
+
+def test_t7_lusgs_sweep_keys_under_another_scheme_are_dropped():
+    c = run(tm(**steady_tm(), scheme={"name": "implicit euler", "sub iterations": 3}))
+    d = disposition(c, "time marching", "scheme", "sub iterations")
+    assert d.kind == "dropped"
+    assert "lu-sgs" in d.reason
+
+
+RAMPS = {
+    "viscosity ramp": {"initial": 50.0, "cycles": 200.0},
+    "relaxation ramp": {"initial": 0.5, "cycles": 100.0},
+}
+
+
+def test_t7_startup_ramps_move_on_an_incompressible_deck():
+    c = run({**INCOMP, **tm(**steady_tm(), cycles=100, **RAMPS)})
+    assert under(c, *CC) == {"cycles": 100, **RAMPS}
+
+
+def test_t7_startup_ramps_are_dropped_on_a_compressible_deck():
+    c = run(tm(**steady_tm(), scheme={"name": "implicit euler"}, **RAMPS))
+    d = disposition(c, "time marching", "viscosity ramp", "initial")
+    assert d.kind == "dropped"
+    assert "incompressible" in d.reason
+    assert c.unclaimed() == []
+
+
+def test_t7_simple_deck_writes_no_coupled_note():
+    deck = {
+        "equations": "incomp viscous",
+        "incomp viscous": {"order": "second", "scheme": "simple"},
+    }
+    c = run({**deck, **tm(**steady_tm(), scheme={"name": "implicit euler"})})
+    assert not any("'coupled'" in n.text for n in c.notes)
+
+
+def test_t7_lusgs_stage_is_dropped():
+    c = run(tm(**steady_tm(), scheme={"name": "lu-sgs", "stage": 1}, cycles=10))
+    assert under(c, *CC, "scheme") == {"name": "lu-sgs"}
+    d = disposition(c, "time marching", "scheme", "stage")
+    assert d.kind == "dropped"
+    assert "no stages" in d.reason
+    validate_compressible(c)

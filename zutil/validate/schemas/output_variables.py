@@ -249,7 +249,12 @@ OUTPUT_FIELDS: Tuple[zCFDOutputField, ...] = (
         ),
         _both("nuTilde", "turbulence", "rans", "Spalart-Allmaras working variable"),
         _volume("menterf1", "turbulence", "rans", "Menter SST blending function"),
-        _both("lesregion", "turbulence", "rans", "DES/DDES/IDDES region flag"),
+        _both(
+            "lesregion",
+            "turbulence",
+            "rans",
+            "DES/DDES/IDDES length-scale ratio; the SAS source Q_SAS under SAS",
+        ),
         _volume(
             "viscouslengthscale",
             "turbulence",
@@ -413,7 +418,7 @@ OUTPUT_FIELDS: Tuple[zCFDOutputField, ...] = (
             "Largest non-orthogonality among the cell's first-order faces "
             "under mesh quality remediation",
         ),
-        _volume("sponge", "solver", "euler", "Sponge layer damping coefficient"),
+        _volume("sponge", "solver", "euler", "Sponge layer damping rate (1/s)"),
         _volume(
             "MomentumSource",
             "solver",
@@ -458,6 +463,12 @@ OUTPUT_FIELDS: Tuple[zCFDOutputField, ...] = (
         _base("T_rms", "primitive", "RMS of the temperature (K)"),
         # --- Overset -------------------------------------------------------------
         _base("overset", "overset", "Overset blanking/donor status"),
+        _surface(
+            "oversetweight",
+            "overset",
+            "euler",
+            "Fraction of each wall face counted in force reports and FWH wall data",
+        ),
         _volume("parent", "overset", "euler", "Parent cell/zone id (overset)"),
         _surface(
             "modaldeformation", "fsi", "modal", "Modal deformation of the surface"
@@ -559,6 +570,7 @@ EQUATION_TO_NUM_EQ = {
 TURBULENCE_MODEL_NUM_EQ = {
     "sa-neg": 6,
     "sst-transition": 9,
+    "ssg-lrr": 12,
 }
 
 # (prefix, "{}"-templated description keyed on the equation index)

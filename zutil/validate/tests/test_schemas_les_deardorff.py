@@ -96,3 +96,25 @@ class TestDeardorffReachable:
         with pytest.raises((ValidationError, ValidationErrorHandler)) as excinfo:
             validate_zcfd_input(_config("smagorinsky"))
         assert "smagorinsky" in str(excinfo.value) or "les" in str(excinfo.value)
+
+
+def _compressible_config(les_model: str) -> dict:
+    c = _config(les_model)
+    c["solver"]["solver_settings"]["type"] = "compressible"
+    return c
+
+
+class TestDeardorffIsIncompressibleOnly:
+    """The compressible solver has no Deardorff closure: SolverModelConst maps only `wale` to an
+    SGS model, so a compressible `deardorff` deck would run as implicit LES without saying so."""
+
+    def test_compressible_deardorff_is_rejected(self) -> None:
+        with pytest.raises((ValidationError, ValidationErrorHandler)) as excinfo:
+            validate_zcfd_input(_compressible_config("deardorff"))
+        assert "deardorff" in str(excinfo.value) or "les" in str(excinfo.value)
+
+    @pytest.mark.parametrize("les_model", ["none", "wale"])
+    def test_compressible_keeps_the_other_sgs_models(self, les_model: str) -> None:
+        model = validate_zcfd_input(_compressible_config(les_model))
+        turbulence = model.to_cpp_dict()["solver"]["equations"]["turbulence"]
+        assert turbulence["les"] == les_model

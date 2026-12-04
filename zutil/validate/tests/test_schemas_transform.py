@@ -9,7 +9,11 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from zutil.validate.schemas.transform_schemas import IDWTransformConfig, TransformsModel
+from zutil.validate.schemas.transform_schemas import (
+    IDWTransformConfig,
+    RBFTransformConfig,
+    TransformsModel,
+)
 
 ORDER = "Coordinates go through 'scale', then 'transform', then 'motion'."
 
@@ -140,3 +144,23 @@ class TestIDWTransformConfigValidateIdwConstraints:
     def test_both_explicitly_set_rejected(self):
         with pytest.raises(ValidationError, match="only one"):
             IDWTransformConfig(support_radius=0.5, stencil_size=20)
+
+
+class TestRBFTransformConfigBasis:
+    """'basis' takes only the bases the solver evaluates; 'thin_plate_spline'
+    is another spelling of 'tps'."""
+
+    @pytest.mark.parametrize("basis", ["tps", "gaussian", "c0", "c2", "c4"])
+    def test_implemented_basis_accepted(self, basis):
+        assert RBFTransformConfig(basis=basis).basis == basis
+
+    def test_thin_plate_spline_becomes_tps(self):
+        assert RBFTransformConfig(basis="thin_plate_spline").basis == "tps"
+
+    @pytest.mark.parametrize(
+        "basis",
+        ["multiquadric", "inverse_multiquadric", "linear", "cubic", "quintic", "c6"],
+    )
+    def test_unimplemented_basis_rejected(self, basis):
+        with pytest.raises(ValidationError):
+            RBFTransformConfig(basis=basis)

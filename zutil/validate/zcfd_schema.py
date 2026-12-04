@@ -539,8 +539,44 @@ def _wall_function_solver(
                 )
 
 
+def _reynolds_no_at_rest(
+    model: ZCFDInputModelBase, deck: dict
+) -> Iterator[Tuple[Loc, str]]:
+    conditions = deck["solver"].get("reference_conditions") or {}
+    incompressible = (
+        getattr(model.solver.solver_settings, "type", None) == "incompressible"
+    )
+    blocks = [deck["solver"].get("initialisation")]
+    blocks += [settings.get("initialisation") for _, settings in _meshes(deck)]
+    reported = set()
+    for block in blocks:
+        block = block or {}
+        name = block.get("reference", block.get("initial_conditions"))
+        if not isinstance(name, str) or name in reported:
+            continue
+        condition = conditions.get(name)
+        if not isinstance(condition, dict) or condition.get("reynolds_no") is None:
+            continue
+        v = condition.get("v") or {}
+        mach = None if incompressible else v.get("mach")
+        if mach is None:
+            at_rest = not any(v.get("vector") or [])
+        else:
+            at_rest = mach == 0
+        if at_rest:
+            reported.add(name)
+            yield (
+                ("solver", "reference_conditions", name, "reynolds_no"),
+                (
+                    f"Reference condition '{name}' is at rest, so a Reynolds number "
+                    "cannot set its viscosity. Give 'viscosity' in Pa s instead."
+                ),
+            )
+
+
 _CROSS_BLOCK_RULES = (
     _undefined_reference,
+    _reynolds_no_at_rest,
     _target,
     _output_variables,
     _pseudo_time_scheme,

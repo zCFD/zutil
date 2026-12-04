@@ -1081,3 +1081,12 @@ def test_every_leaf_is_claimed_at_most_once_across_toy_decks():
         c = run(load(path.stem))
         claimed = [d.v1_path for d in c.dispositions]
         assert len(claimed) == len(set(claimed)), path.name
+
+
+def test_z10_fixed_block_is_dropped_as_never_read():
+    deck = runpy.run_path(str(DECKS / "idw.py"))["parameters"]
+    deck["TR_1"]["fixed"] = {"zone": [2]}
+    c = run(build(deck))
+    (d,) = [d for d in c.dispositions if d.v1_path == ("tr 1", "fixed", "zone")]
+    assert d.kind == "dropped"
+    assert "no solver read it" in d.reason

@@ -8,6 +8,8 @@ import re
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from pydantic.fields import FieldInfo
 
+MESH_IN_METRES = "The mesh must be in metres after its 'transforms > scale'."
+
 
 def zCFD_Field(
     *args,
@@ -1044,7 +1046,7 @@ class Rotation(BaseModel):
         ...,
         title="Origin",
         units="m",
-        description="A point on the axis of rotation.",
+        description=f"A point on the axis of rotation. {MESH_IN_METRES}",
     )
     omega: float = zCFD_Field(
         ...,

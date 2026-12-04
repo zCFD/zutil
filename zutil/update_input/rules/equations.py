@@ -39,11 +39,28 @@ COMPRESSIBLE_SCHEME_KEYS = (
     "linear gradients",
     "roe low dissipation sensor",
     "roe dissipation sensor minimum",
-    "roe entropy fix coefficient",
 )
+SENSOR_RESPELLINGS = {
+    "low dissipation sensor": "roe low dissipation sensor",
+    "dissipation sensor minimum": "roe dissipation sensor minimum",
+    "low dissipation sensor parameter": "roe low dissipation sensor parameter",
+}
+SENSOR_KEYS = (*SENSOR_RESPELLINGS, "roe low dissipation sensor parameter")
+FLUX_SCHEME_RESPELLINGS = {
+    "roe low diss": "roe low-diss",
+    "hllc low diss": "hllc low-diss",
+}
+LES_CFL_KEYS = ("les cfl limit", "les cfl width")
+LES_CFL_HYBRIDS = ("des", "ddes", "iddes")
+SIMPLE_KEYS = (
+    "pressure relax",
+    "pin pressure",
+    "pressure regularisation",
+    "pressure correction limit",
+)
+SIMPLE_ONLY_REASON = "v1 read it only under the simple scheme"
 V1_DEFAULTS_DROPPED_ON_INCOMPRESSIBLE = {
     "entropy fix": 0.0,
-    "roe entropy fix coefficient": 0.001,
 }
 INCOMPRESSIBLE_EQUATION_KEYS = (
     "correction limiter",
@@ -83,6 +100,9 @@ LIMITER_RESPELLINGS = {
         "ratio'; v2 'barth jespersen' is the cell-based limiter",
     ),
     "vanalbada": ("van albada", "v2 spells the limiter 'van albada'"),
+}
+RECONSTRUCTION_RESPELLINGS = {
+    "lpumuscl": ("muscl", "v1 'lpumuscl' ran as 'muscl'; v2 has no 'lpumuscl'"),
 }
 FLUID_KEYS = ("gamma", "gas constant", "sutherlands const", "prandtl no")
 
@@ -150,6 +170,8 @@ def _block_key(
         _preconditioner(c, leaf, incompressible, precondition_on)
     elif key == "limiter":
         _limiter(c, leaf)
+    elif key == "reconstruction":
+        _reconstruction(c, leaf)
     elif key in SCHEME_KEYS:
         c.move(leaf, NS + (key,))
     elif key == "inviscid flux scheme":
@@ -158,6 +180,18 @@ def _block_key(
         _least_squares(c, leaf)
     elif key in COMPRESSIBLE_SCHEME_KEYS:
         _compressible_scheme_key(c, leaf, key, incompressible)
+    elif key == "roe entropy fix coefficient":
+        c.drop(leaf, "no solver reads the Roe entropy fix coefficient")
+    elif key in SENSOR_KEYS and not incompressible:
+        _sensor(c, leaf, key)
+    elif key == "turbulence limiter" and not incompressible:
+        _turbulence_limiter(c, leaf)
+    elif incompressible and key == "solve energy":
+        c.move(leaf, EQ + (key,))
+    elif incompressible and key == "scheme":
+        c.move(leaf, SCHEME + ("name",))
+    elif incompressible and key in SIMPLE_KEYS:
+        _simple_key(c, leaf, key)
     elif incompressible and key == "relax":
         c.move(leaf, SCHEME + ("implicit relax",))
     elif incompressible and key == "correction":
@@ -184,18 +218,66 @@ def _limiter(c: Conversion, leaf: Leaf) -> None:
     c.move(leaf, NS + ("limiter",), Value(name), respelled=True, reason=reason)
 
 
+def _reconstruction(c: Conversion, leaf: Leaf) -> None:
+    respelling = RECONSTRUCTION_RESPELLINGS.get(str(leaf.value).lower())
+    if respelling is None:
+        c.move(leaf, NS + ("reconstruction",))
+        return
+    name, reason = respelling
+    c.move(leaf, NS + ("reconstruction",), Value(name), respelled=True, reason=reason)
+
+
 def _flux_scheme(c: Conversion, leaf: Leaf) -> None:
     path = NS + ("inviscid flux scheme",)
-    if str(leaf.value).lower() == "roe low diss":
+    name = FLUX_SCHEME_RESPELLINGS.get(str(leaf.value).lower())
+    if name is None:
+        c.move(leaf, path)
+        return
+    c.move(
+        leaf,
+        path,
+        Value(name),
+        respelled=True,
+        reason=f"v2 spells the low-dissipation scheme {name!r}",
+    )
+
+
+def _turbulence_limiter(c: Conversion, leaf: Leaf) -> None:
+    if c.v1.equation_set != "rans":
+        c.drop(leaf, "only the RANS equations carry turbulence variables")
+    elif leaf.value == "zero":
+        c.move(leaf, NS + ("turbulence limiter",))
+    else:
         c.move(
             leaf,
-            path,
-            Value("roe low-diss"),
+            NS + ("turbulence limiter",),
+            Value("no update"),
             respelled=True,
-            reason="v2 spells the low-dissipation Roe scheme 'roe low-diss'",
+            reason="v1 reverted the turbulence update for any value but 'zero'",
         )
+
+
+def _sensor(c: Conversion, leaf: Leaf, key: str) -> None:
+    v2_key = SENSOR_RESPELLINGS.get(key)
+    if v2_key is None:
+        c.move(leaf, NS + (key,))
+        return
+    if c.v1.has(*leaf.path[:-1], v2_key):
+        c.drop(leaf, f"the deck also sets {v2_key!r}, which v2 keeps")
+        return
+    c.move(
+        leaf,
+        NS + (v2_key,),
+        respelled=True,
+        reason=f"v2 names the setting {v2_key!r}",
+    )
+
+
+def _simple_key(c: Conversion, leaf: Leaf, key: str) -> None:
+    if c.v1.value(*leaf.path[:-1], "scheme") == "simple":
+        c.move(leaf, SCHEME + (key,))
     else:
-        c.move(leaf, path)
+        c.drop(leaf, SIMPLE_ONLY_REASON)
 
 
 def _least_squares(c: Conversion, leaf: Leaf) -> None:
@@ -253,6 +335,8 @@ def _turbulence(
             c.move(leaf, path + (key,))
         elif key == "les":
             _hybrid(c, leaf)
+        elif key in LES_CFL_KEYS:
+            _les_cfl(c, leaf, key)
         elif incompressible and key == "relax":
             c.move(leaf, SCHEME + ("turbulence relax",))
     elif kind == "les":
@@ -260,6 +344,23 @@ def _turbulence(
             _les_model(c, leaf)
         elif incompressible and key == "relax":
             c.move(leaf, path + ("relax",))
+
+
+def _les_cfl(c: Conversion, leaf: Leaf, key: str) -> None:
+    hybrid = str(c.v1.value(*leaf.path[:-1], "les", default="none")).lower()
+    if hybrid not in LES_CFL_HYBRIDS:
+        c.drop(leaf, "v1 applied the LES CFL shield only to DES, DDES and IDDES")
+    elif not _time_accurate(c):
+        c.drop(leaf, "v1 applied the LES CFL shield only to a time-accurate run")
+    else:
+        c.move(leaf, EQ + ("turbulence", key))
+
+
+def _time_accurate(c: Conversion) -> bool:
+    if c.v1.value("time marching", "scheme", "kind") == "global timestepping":
+        return True
+    total = c.v1.value("time marching", "unsteady", "total time")
+    return total != c.v1.value("time marching", "unsteady", "time step")
 
 
 def _hybrid(c: Conversion, leaf: Leaf) -> None:
@@ -314,6 +415,44 @@ def _material(c: Conversion, incompressible: bool) -> None:
                 c.move(leaf, FP + (key,))
         elif key == "gravity":
             _gravity(c, leaf, incompressible)
+        elif key == "thermal expansion coeff":
+            _thermal_expansion(c, leaf, name, incompressible)
+        elif key == "latitude":
+            _latitude(c, leaf, name, incompressible)
+
+
+def _latitude(c: Conversion, leaf: Leaf, material: str, incompressible: bool) -> None:
+    gravity = c.v1.value(material, "gravity")
+    if incompressible:
+        c.drop(leaf, "the v1 incompressible solver had no Coriolis force")
+    elif not (gravity and any(gravity)):
+        c.drop(leaf, "v1 applied the Coriolis force only under a non-zero gravity")
+    else:
+        c.decide(
+            [leaf],
+            FP + ("latitude",),
+            "v2 applies the Coriolis force to the incompressible solver only",
+            details=(
+                "This compressible deck used latitude for the Coriolis force with "
+                "gravity. Delete it with gravity, or move the deck to the "
+                "incompressible solver."
+            ),
+        )
+
+
+def _thermal_expansion(
+    c: Conversion, leaf: Leaf, material: str, incompressible: bool
+) -> None:
+    gravity = c.v1.value(material, "gravity")
+    energy = c.v1.value(c.v1.equations, "solve energy", default=False)
+    if incompressible and energy and gravity and any(gravity):
+        c.move(leaf, FP + ("thermal expansion coeff",))
+    else:
+        c.drop(
+            leaf,
+            "v1 used it only for buoyancy in an incompressible run that solves "
+            "energy under gravity",
+        )
 
 
 def _gravity(c: Conversion, leaf: Leaf, incompressible: bool) -> None:

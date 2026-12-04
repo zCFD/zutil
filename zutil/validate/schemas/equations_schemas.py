@@ -1,6 +1,14 @@
-from pydantic import BaseModel, ConfigDict, Field, Tag, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    Tag,
+    field_validator,
+    model_validator,
+)
 from typing import Literal, Union, Optional, Annotated, List
 from zutil.validate.schemas.base_types import (
+    MESH_IN_METRES,
     SET,
     ConditionalChoice,
     ConditionalOptional,
@@ -24,7 +32,23 @@ turbulence_model_types = Literal[
     "sas",
     "sa-neg",
     "sst-transition",
+    "ssg-lrr",
     "spalart-allmaras",
+]
+
+_COMPRESSIBLE_ONLY_MODEL = (
+    When({"solver.solver_settings.type": ("compressible",)}),
+    "the incompressible solver implements only 'sst' and 'sa-neg'",
+)
+
+TurbulenceModelChoice = ConditionalChoice[
+    turbulence_model_types,
+    {
+        "sas": _COMPRESSIBLE_ONLY_MODEL,
+        "sst-transition": _COMPRESSIBLE_ONLY_MODEL,
+        "ssg-lrr": _COMPRESSIBLE_ONLY_MODEL,
+        "spalart-allmaras": _COMPRESSIBLE_ONLY_MODEL,
+    },
 ]
 
 # QCR model types
@@ -33,7 +57,8 @@ qcr_types = Literal[2000, 2020, 2021]
 hybrid_types = Literal["DES", "DDES", "IDDES", "SAS"]
 
 # LES model types
-les_model_types = Literal["none", "wale", "deardorff"]
+les_model_types = Literal["none", "wale", "wmles", "deardorff"]
+compressible_les_model_types = Literal["none", "wale", "wmles"]
 
 
 class TurbulenceModel(BaseModel):
@@ -41,10 +66,10 @@ class TurbulenceModel(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    model: turbulence_model_types = zCFD_Field(
+    model: TurbulenceModelChoice = zCFD_Field(
         ...,
         title="Model",
-        description="RANS turbulence model (sst = Menter SST k-ω, sas = Scale-Adaptive Simulation, sa-neg = Spalart-Allmaras Negative, sst-transition = γ-Reθ transition)",
+        description="RANS turbulence model (sst = Menter SST k-ω, sas = Scale-Adaptive Simulation, sa-neg = Spalart-Allmaras Negative, sst-transition = γ-Reθ transition, ssg-lrr = SSG/LRR-ω Reynolds stress model)",
     )
 
     # DES / Hybrid RANS-LES support
@@ -52,6 +77,18 @@ class TurbulenceModel(BaseModel):
         default=None,
         title="Hybrid RANS-LES",
         description="Hybrid RANS-LES approach (DES = Detached Eddy Simulation, DDES = Delayed DES, IDDES = Improved Delayed DES, SAS = Scale-Adaptive Simulation)",
+    )
+
+    sas_wale_limit: Optional[bool] = zCFD_Field(
+        default=None,
+        title="SAS WALE Limit",
+        description=(
+            "High-wavenumber damping for SAS. False (the default) bounds the von Kármán "
+            "length scale from below by C_s Δ, the Menter–Egorov form. True drops that bound "
+            "and instead keeps the eddy viscosity no lower than the WALE value wherever the "
+            "SAS source is active. Only valid with the SAS model or hybrid"
+        ),
+        advanced=True,
     )
 
     # Eddy viscosity limiter (SST model)
@@ -106,6 +143,41 @@ class TurbulenceModel(BaseModel):
         ),
         advanced=True,
     )
+
+    @model_validator(mode="after")
+    def check_sas_options(self) -> "TurbulenceModel":
+        """Reject a second hybrid on the SAS model and SAS options without SAS."""
+        if self.model == "sas" and self.hybrid not in (None, "SAS"):
+            raise ValueError(
+                f"Turbulence model 'sas' cannot be combined with hybrid '{self.hybrid}'"
+            )
+        sas = self.model == "sas" or self.hybrid == "SAS"
+        if self.sas_wale_limit is not None and not sas:
+            raise ValueError(
+                "sas_wale_limit applies only to the SAS model or the SAS hybrid"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def check_reynolds_stress_options(self) -> "TurbulenceModel":
+        """Reject the eddy-viscosity options the SSG/LRR-ω Reynolds stress model does not use."""
+        if self.model != "ssg-lrr":
+            return self
+        unused = [
+            name
+            for name, value in (
+                ("hybrid", self.hybrid),
+                ("qcr", self.qcr),
+                ("production", self.production),
+            )
+            if value is not None
+        ]
+        if unused:
+            raise ValueError(
+                "Turbulence model 'ssg-lrr' solves the Reynolds stresses and does not "
+                f"take {', '.join(unused)}"
+            )
+        return self
 
     @field_validator("production", mode="before")
     @classmethod
@@ -267,6 +339,21 @@ class TurbulenceModel(BaseModel):
         advanced=True,
     )
 
+    tke_in_mean_flow: ConditionalOptional[  # type: ignore[valid-type]
+        bool, When({"<self>.model": ("sst", "sas", "sst-transition", "ssg-lrr")})
+    ] = zCFD_Field(
+        default=None,
+        title="Turbulent Kinetic Energy in Mean Flow",
+        description=(
+            "Include the turbulent kinetic energy in the mean-flow equations: the "
+            "isotropic part -2/3 rho k of the Reynolds stress and, for the compressible "
+            "solver, rho k in the total energy. Off by default, which matches CFL3D and "
+            "FUN3D. For the incompressible solver the solved pressure then becomes "
+            "p + 2/3 rho k; reported pressures and the outlet pressure remain static"
+        ),
+        advanced=True,
+    )
+
 
 class EquationsBase(BaseModel):
     """Base equations model."""
@@ -333,14 +420,11 @@ class LESModel(BaseModel):
         title="LES",
         description=(
             "LES subgrid-scale model (wale = Wall-Adapting Local Eddy-viscosity, "
+            "wmles = algebraic wall-modelled LES blending a damped Prandtl mixing length into WALE "
+            "near walls, "
             "deardorff = 1.5-order prognostic SGS-TKE with a stratification-limited length scale, "
             "none = no SGS model)"
         ),
-    )
-    wall_damping: Optional[bool] = zCFD_Field(
-        default=None,
-        title="Wall Damping",
-        description="Enable wall damping for LES model",
     )
     relax: float = zCFD_Field(
         default=0.5,
@@ -355,16 +439,44 @@ class LESModel(BaseModel):
         ),
     )
 
-    # WALE model constants
-    eps: Optional[float] = zCFD_Field(
-        default=0.41,
-        title="Eps",
-        description="von Kármán constant for WALE near-wall scaling",
-    )
     cw: Optional[float] = zCFD_Field(
         default=0.325,
         title="Cw",
         description="WALE model constant Cw (subgrid viscosity coefficient)",
+    )
+
+    wmles_cw1: Optional[float] = zCFD_Field(
+        default=2.45,
+        gt=0.0,
+        title="WMLES Cw1",
+        description=(
+            "Switching location of the wmles blend f_sw = exp(-(Cw1 d_w / h_max)^Cw2): "
+            "larger values confine the mixing-length model closer to the wall"
+        ),
+    )
+
+    wmles_cw2: Optional[float] = zCFD_Field(
+        default=2.0,
+        gt=0.0,
+        title="WMLES Cw2",
+        description="Steepness of the wmles blend f_sw = exp(-(Cw1 d_w / h_max)^Cw2)",
+    )
+
+
+class CompressibleLESModel(LESModel):
+    """LES subgrid-scale model configuration for the compressible solver."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    les: compressible_les_model_types = zCFD_Field(
+        ...,
+        title="LES",
+        description=(
+            "LES subgrid-scale model (wale = Wall-Adapting Local Eddy-viscosity, "
+            "wmles = algebraic wall-modelled LES blending a damped Prandtl mixing length into WALE "
+            "near walls, "
+            "none = no SGS model)"
+        ),
     )
 
 
@@ -376,7 +488,7 @@ class LESEquations(EquationsBase):
     type: Literal["les"] = "les"
 
     # LES configuration — users set this as 'turbulence' in the input dict
-    turbulence: Optional[LESModel] = zCFD_Field(
+    turbulence: Optional[CompressibleLESModel] = zCFD_Field(
         default=None, title="Turbulence", description="LES subgrid model configuration"
     )
 
@@ -608,7 +720,7 @@ class SpongeLayer(BaseModel):
         ...,
         ge=0.0,
         title="Start Height",
-        description="Height where the damping ramp begins",
+        description=f"Height where the damping ramp begins. {MESH_IN_METRES}",
         units="m",
     )
     relax_theta: bool = zCFD_Field(
@@ -774,6 +886,10 @@ class IncompLESEquations(IncompressibleEquationsOptions, LESEquations):
     """Incompressible LES equations with solver-specific parameters."""
 
     model_config = ConfigDict(extra="forbid")
+
+    turbulence: Optional[LESModel] = zCFD_Field(
+        default=None, title="Turbulence", description="LES subgrid model configuration"
+    )
 
 
 Equations = Union[

@@ -194,6 +194,7 @@ class zCFD_Result(zCFD_Result_Base):
         self._inflow_boundary_path = Path()
         self._outflow_boundary_path = Path()
         self._overset_boundary_path = Path()
+        self._sliding_boundary_path = Path()
         self._fwh_wall_data = Path()
         self._acoustic_data_path = Path()
 
@@ -218,6 +219,7 @@ class zCFD_Result(zCFD_Result_Base):
         self.inflow_boundary_path: str
         self.outflow_boundary_path: str
         self.overset_boundary_path: str
+        self.sliding_boundary_path: str
         self.fwh_wall_data: str
 
         # bools
@@ -472,9 +474,9 @@ class zCFD_Result(zCFD_Result_Base):
             elif boundary_file.match("*_periodic.vtkhdf"):
                 self._periodic_boundary_path = boundary_file
             elif boundary_file.match("*_overset.vtkhdf"):
-                self._overset_path = boundary_file
+                self._overset_boundary_path = boundary_file
             elif boundary_file.match("*_sliding.vtkhdf"):
-                self._sliding_path = boundary_file
+                self._sliding_boundary_path = boundary_file
             elif boundary_file.match("*_inflow.vtkhdf"):
                 self._inflow_boundary_path = boundary_file
             elif boundary_file.match("*_outflow.vtkhdf"):

@@ -1,0 +1,43 @@
+parameters = {
+    "reference": "IC_1",
+    "time marching": {
+        "unsteady": {"total time": 1.0, "time step": 0.01, "order": "second"},
+        "scheme": {"name": "lu-sgs", "sub iterations": 3, "turbulence solver": "amg"},
+        "cfl": 5.0,
+        "cycles": 20,
+    },
+    "equations": "RANS",
+    "RANS": {
+        "order": "second",
+        "inviscid flux scheme": "HLLC low diss",
+        "low dissipation sensor": "DES",
+        "dissipation sensor minimum": 0.2,
+        "low dissipation sensor parameter": "velocity divergence/vorticity",
+        "turbulence": {
+            "model": "sst",
+            "les": "DDES",
+            "les cfl limit": 1.0,
+            "les cfl width": 0.1,
+        },
+    },
+    "material": "air",
+    "air": {"gamma": 1.4, "gas constant": 287.0},
+    "IC_1": {
+        "temperature": 288.15,
+        "pressure": 101325.0,
+        "V": {"vector": [1.0, 0.0, 0.0], "Mach": 0.2},
+        "Reynolds No": 1.0e6,
+        "Reference Length": 1.0,
+        "turbulence intensity": 0.01,
+        "eddy viscosity ratio": 1.0,
+    },
+    "BC_1": {"zone": [1], "type": "wall", "kind": "noslip"},
+    "BC_2": {"zone": [2], "type": "farfield", "condition": "IC_1", "kind": "riemann"},
+    "cell reordering": {"sfc curve": "morton"},
+    "write output": {
+        "format": "vtk",
+        "volume variables": ["p", "lescfl", "fdshield"],
+        "output solver cycle": True,
+    },
+    "report": {"frequency": 10},
+}

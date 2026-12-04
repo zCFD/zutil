@@ -148,3 +148,72 @@ class TestABLProfileNeedsFrictionVelocityOrSurfaceLayerHeight:
     )
     def test_compressible_with_either_accepted(self, abl):
         ZCFDInputModelBase.model_validate(_abl_deck(**abl))
+
+
+def _viscous_deck(reference, *, solver_type="compressible", rest=None):
+    deck = _minimal_valid_config(extra_ic={"REST": rest} if rest else None)
+    deck["solver"]["solver_settings"]["type"] = solver_type
+    if solver_type == "incompressible":
+        deck["solver"]["convergence_control"] = {
+            "cycles": 100,
+            "scheme": {"name": "coupled"},
+        }
+        deck["model"]["base"]["boundary_conditions"]["bc1"] = {
+            "type": "wall",
+            "zones": [1],
+        }
+    deck["solver"]["equations"]["type"] = "viscous"
+    deck["solver"]["reference_conditions"]["IC_1"].update(reference)
+    return deck
+
+
+class TestReynoldsNoNeedsAMovingReference:
+    """Re = rho U L / mu fixes no viscosity when the reference speed U is zero,
+    so the reference condition the solver scales by must give 'viscosity'."""
+
+    @pytest.mark.parametrize(
+        "reference",
+        [
+            {"reynolds_no": 1.0e6},
+            {"reynolds_no": 1.0e6, "v": [0.0, 0.0, 0.0]},
+            {"reynolds_no": 1.0e6, "v": {"vector": [1.0, 0.0, 0.0], "mach": 0.0}},
+        ],
+    )
+    def test_compressible_reference_at_rest_rejected(self, reference):
+        with pytest.raises(ValidationError) as info:
+            ZCFDInputModelBase.model_validate(_viscous_deck(reference))
+        assert "Reference condition 'IC_1' is at rest" in str(info.value)
+
+    @pytest.mark.parametrize(
+        "reference",
+        [
+            {"reynolds_no": 1.0e6, "v": [50.0, 0.0, 0.0]},
+            {"reynolds_no": 1.0e6, "v": {"vector": [1.0, 0.0, 0.0], "mach": 0.3}},
+            {"viscosity": 1.8e-5},
+            {"viscosity": 1.8e-5, "v": {"vector": [1.0, 0.0, 0.0], "mach": 0.0}},
+        ],
+    )
+    def test_moving_reference_or_viscosity_accepted(self, reference):
+        ZCFDInputModelBase.model_validate(_viscous_deck(reference))
+
+    def test_incompressible_reference_at_rest_rejected(self):
+        reference = {"reynolds_no": 1.0e6, "v": [0.0, 0.0, 0.0]}
+        with pytest.raises(ValidationError) as info:
+            ZCFDInputModelBase.model_validate(
+                _viscous_deck(reference, solver_type="incompressible")
+            )
+        assert "Reference condition 'IC_1' is at rest" in str(info.value)
+
+    def test_incompressible_ignores_mach(self):
+        reference = {
+            "reynolds_no": 1.0e6,
+            "v": {"vector": [5.0, 0.0, 0.0], "mach": 0.0},
+        }
+        ZCFDInputModelBase.model_validate(
+            _viscous_deck(reference, solver_type="incompressible")
+        )
+
+    def test_a_condition_at_rest_that_is_not_the_reference_accepted(self):
+        reference = {"reynolds_no": 1.0e6, "v": [50.0, 0.0, 0.0]}
+        rest = {"temperature": 300.0, "pressure": 101325.0, "reynolds_no": 1.0e6}
+        ZCFDInputModelBase.model_validate(_viscous_deck(reference, rest=rest))

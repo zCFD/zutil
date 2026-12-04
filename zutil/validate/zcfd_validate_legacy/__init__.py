@@ -14,6 +14,7 @@ from voluptuous import (
     truth,
     error,
     Extra,
+    Optional,
 )
 from contextlib import contextmanager
 from copy import deepcopy
@@ -203,6 +204,10 @@ def validate_update(keys: dict, solver_type: str) -> None:
         "time marching:cfl ramp factor:growth",
         "time marching:cfl ramp factor:initial",
         "time marching:ramp func",
+        "time marching:viscosity ramp:initial",
+        "time marching:viscosity ramp:cycles",
+        "time marching:relaxation ramp:initial",
+        "time marching:relaxation ramp:cycles",
         "time marching:cycles",
         "time marching:unsteady:total time",
         "time marching:unsteady:time step",
@@ -392,6 +397,16 @@ def validate(d: dict, case_name: str) -> dict:
                 Required("total time"): Number(),
                 Required("time step"): Number(),
             },
+            "viscosity ramp": {
+                Optional("initial", default=100.0): All(Number(), Range(min=1.0)),
+                Optional("cycles", default=300.0): All(Number(), Range(min=0.0)),
+            },
+            "relaxation ramp": {
+                Optional("initial", default=1.0): All(
+                    Number(), Range(min=0.0, max=1.0)
+                ),
+                Optional("cycles", default=300.0): All(Number(), Range(min=0.0)),
+            },
         }
     )
 
@@ -426,8 +441,11 @@ def validate(d: dict, case_name: str) -> dict:
 
     base_implicit_timemarching_schema = {
         Required("scheme"): {
-            "name": Any("implicit euler"),
+            "name": Any("implicit euler", "lu-sgs"),
             "stage": Any(1),
+            "sub iterations": All(Coerce(int), Range(min=1)),
+            "over relaxation": All(Coerce(float), Range(min=1.0)),
+            "turbulence solver": Any("block jacobi", "amg"),
             Required("kind", default="local timestepping"): Any(
                 "local timestepping"
             ),  # Turn off global time stepping for dual time stepping for time being, 'global timestepping'),
@@ -480,6 +498,16 @@ def validate(d: dict, case_name: str) -> dict:
             "ramp func": iscallable,
             Required("cycles"): All(Coerce(int), Range(min=1)),
             Required("moving mesh", default=False): bool,
+            "viscosity ramp": {
+                Optional("initial", default=100.0): All(Number(), Range(min=1.0)),
+                Optional("cycles", default=300.0): All(Number(), Range(min=0.0)),
+            },
+            "relaxation ramp": {
+                Optional("initial", default=1.0): All(
+                    Number(), Range(min=0.0, max=1.0)
+                ),
+                Optional("cycles", default=300.0): All(Number(), Range(min=0.0)),
+            },
         }
     )
 
@@ -504,7 +532,10 @@ def validate(d: dict, case_name: str) -> dict:
     fv_dualtimemarching_schema = base_dualtimemarching_schema
 
     with try_except_pass():
-        if d["time marching"]["scheme"].get("name", "euler") == "implicit euler":
+        if d["time marching"]["scheme"].get("name", "euler") in (
+            "implicit euler",
+            "lu-sgs",
+        ):
             fv_dualtimemarching_schema = base_dualtimemarching_schema.extend(
                 base_implicit_timemarching_schema
             )
@@ -535,10 +566,18 @@ def validate(d: dict, case_name: str) -> dict:
     euler_schema = {
         d.get("equations", "euler"): {
             Required("inviscid flux scheme", default="Roe"): Any(
-                "HLLC", "Rusanov", "Roe", "Roe low diss"
+                "HLLC", "Rusanov", "Roe", "Roe low diss", "HLLC low diss"
             ),
             "roe low dissipation sensor": Any("FD", "NTS", "DES", "NONE"),
+            "low dissipation sensor": Any("FD", "NTS", "DES", "NONE"),
+            "roe low dissipation sensor parameter": Any(
+                "density", "velocity", "velocity divergence/vorticity"
+            ),
+            "low dissipation sensor parameter": Any(
+                "density", "velocity", "velocity divergence/vorticity"
+            ),
             "roe dissipation sensor minimum": All(Number(), Range(min=0.05, max=1.0)),
+            "dissipation sensor minimum": All(Number(), Range(min=0.05, max=1.0)),
             Required("roe entropy fix coefficient", default=0.001): Number(),
             Required("freeze limiter cycle", default=-1): Number(),
         }
@@ -547,10 +586,18 @@ def validate(d: dict, case_name: str) -> dict:
     les_schema = {
         d.get("equations", "les"): {
             Required("inviscid flux scheme", default="Roe"): Any(
-                "HLLC", "Rusanov", "Roe", "Roe low diss"
+                "HLLC", "Rusanov", "Roe", "Roe low diss", "HLLC low diss"
             ),
             "roe low dissipation sensor": Any("FD", "NTS", "DES", "NONE"),
+            "low dissipation sensor": Any("FD", "NTS", "DES", "NONE"),
+            "roe low dissipation sensor parameter": Any(
+                "density", "velocity", "velocity divergence/vorticity"
+            ),
+            "low dissipation sensor parameter": Any(
+                "density", "velocity", "velocity divergence/vorticity"
+            ),
             "roe dissipation sensor minimum": All(Number(), Range(min=0.05, max=1.0)),
+            "dissipation sensor minimum": All(Number(), Range(min=0.05, max=1.0)),
             Required("roe entropy fix coefficient", default=0.001): Number(),
             Required("turbulence", default={}): {
                 Required("les", default="none"): Any("none", "WALE"),
@@ -561,10 +608,18 @@ def validate(d: dict, case_name: str) -> dict:
     rans_schema = {
         d.get("equations", "rans"): {
             Required("inviscid flux scheme", default="Roe"): Any(
-                "HLLC", "Rusanov", "Roe", "Roe low diss"
+                "HLLC", "Rusanov", "Roe", "Roe low diss", "HLLC low diss"
             ),
             "roe low dissipation sensor": Any("FD", "NTS", "DES", "NONE"),
+            "low dissipation sensor": Any("FD", "NTS", "DES", "NONE"),
+            "roe low dissipation sensor parameter": Any(
+                "density", "velocity", "velocity divergence/vorticity"
+            ),
+            "low dissipation sensor parameter": Any(
+                "density", "velocity", "velocity divergence/vorticity"
+            ),
             "roe dissipation sensor minimum": All(Number(), Range(min=0.05, max=1.0)),
+            "dissipation sensor minimum": All(Number(), Range(min=0.05, max=1.0)),
             Required("roe entropy fix coefficient", default=0.001): Number(),
             Required("freeze limiter cycle", default=-1): Number(),
             Required("turbulence", default={}): {
@@ -573,6 +628,8 @@ def validate(d: dict, case_name: str) -> dict:
                     "none", "DES", "DDES", "IDDES", "SAS"
                 ),
                 Required("betastar", default=0.09): Number(),
+                "les cfl limit": All(Number(), Range(min=0.0)),
+                "les cfl width": All(Number(), Range(min=1.0e-6)),
                 "approximate sa from sst results": bool,
                 "limit mut": bool,
                 "cdes_kw": Number(),
@@ -628,6 +685,33 @@ def validate(d: dict, case_name: str) -> dict:
                     # "-pc_hypre_type": "boomeramg",
                 },
             ): dict,
+            Required(
+                "momentum",
+                default={
+                    "-ksp_min_it": "1",
+                    "-ksp_type": "bcgs",
+                    "-ksp_rtol": "0.1",
+                    "-ksp_atol": "1.0e-30",
+                    "-ksp_max_it": "50",
+                    "-ksp_converged_reason": "",
+                    "-pc_type": "bjacobi",
+                    "-sub_pc_type": "ilu",
+                },
+            ): dict,
+            Required(
+                "pressure correction",
+                default={
+                    "-ksp_min_it": "1",
+                    "-ksp_type": "cg",
+                    "-ksp_rtol": "0.01",
+                    "-ksp_atol": "1.0e-16",
+                    "-ksp_max_it": "100",
+                    "-ksp_converged_reason": "",
+                    "-pc_type": "hypre",
+                    "-pc_hypre_type": "boomeramg",
+                    "-zcfd_constant_nullspace": "1",
+                },
+            ): dict,
             Required("rbf", default={}): dict,
             Required("double precision", default=True): bool,
         }
@@ -635,6 +719,7 @@ def validate(d: dict, case_name: str) -> dict:
 
     incomp_viscous_schema = {
         d.get("equations", "incomp viscous"): {
+            Required("solve energy", default=False): bool,
             Required("relax", default=0.5): All(Number(), Range(min=0.1, max=1.0)),
             Required("correction", default="over relaxed"): Any(
                 "none", "orthogonal", "minimum", "over relaxed"
@@ -651,6 +736,17 @@ def validate(d: dict, case_name: str) -> dict:
             ),
             Required("order"): Any("first", "second", "euler_second", "central"),
             Required("central blend", default=0.8): Number(),
+            Optional("scheme", default="coupled"): Any("coupled", "simple"),
+            Optional("pressure relax", default=0.3): All(
+                Number(), Range(min=0.01, max=1.0)
+            ),
+            Optional("pin pressure", default=False): bool,
+            Optional("pressure regularisation", default=0.0): All(
+                Number(), Range(min=0.0, max=10.0)
+            ),
+            Optional("pressure correction limit", default=0.0): All(
+                Number(), Range(min=0.0)
+            ),
         }
     }
 
@@ -659,10 +755,18 @@ def validate(d: dict, case_name: str) -> dict:
     incomp_rans_schema = {
         d.get("equations", "incomp rans"): {
             Required("inviscid flux scheme", default="Roe"): Any(
-                "HLLC", "Rusanov", "Roe", "Roe low diss"
+                "HLLC", "Rusanov", "Roe", "Roe low diss", "HLLC low diss"
             ),
             "roe low dissipation sensor": Any("FD", "NTS", "DES", "NONE"),
+            "low dissipation sensor": Any("FD", "NTS", "DES", "NONE"),
+            "roe low dissipation sensor parameter": Any(
+                "density", "velocity", "velocity divergence/vorticity"
+            ),
+            "low dissipation sensor parameter": Any(
+                "density", "velocity", "velocity divergence/vorticity"
+            ),
             "roe dissipation sensor minimum": All(Number(), Range(min=0.05, max=1.0)),
+            "dissipation sensor minimum": All(Number(), Range(min=0.05, max=1.0)),
             Required("roe entropy fix coefficient", default=0.001): Number(),
             Required("freeze limiter cycle", default=-1): Number(),
             Required("turbulence", default={}): {
@@ -705,10 +809,18 @@ def validate(d: dict, case_name: str) -> dict:
     incomp_les_schema = {
         d.get("equations", "incomp les"): {
             Required("inviscid flux scheme", default="Roe"): Any(
-                "HLLC", "Rusanov", "Roe", "Roe low diss"
+                "HLLC", "Rusanov", "Roe", "Roe low diss", "HLLC low diss"
             ),
             "roe low dissipation sensor": Any("FD", "NTS", "DES", "NONE"),
+            "low dissipation sensor": Any("FD", "NTS", "DES", "NONE"),
+            "roe low dissipation sensor parameter": Any(
+                "density", "velocity", "velocity divergence/vorticity"
+            ),
+            "low dissipation sensor parameter": Any(
+                "density", "velocity", "velocity divergence/vorticity"
+            ),
             "roe dissipation sensor minimum": All(Number(), Range(min=0.05, max=1.0)),
+            "dissipation sensor minimum": All(Number(), Range(min=0.05, max=1.0)),
             Required("roe entropy fix coefficient", default=0.001): Number(),
             Required("turbulence", default={}): {
                 Required("les", default="none"): Any("none", "WALE"),
@@ -861,6 +973,8 @@ def validate(d: dict, case_name: str) -> dict:
     rans_volume_variables = [
         "viscouslengthscale",
         "lesregion",
+        "lescfl",
+        "fdshield",
         "ti",
         "turbulencekineticenergy",
         "turbulencekineticenergygrad",
@@ -1055,6 +1169,8 @@ def validate(d: dict, case_name: str) -> dict:
         Required("fwh wall data", default=False): bool,
         "compute average and rms": bool,
         "average start time cycle": int,
+        Required("output solver cycle", default=False): bool,
+        Required("global node ids", default=True): bool,
     }
 
     all_solver_schema = {
@@ -1070,6 +1186,13 @@ def validate(d: dict, case_name: str) -> dict:
             "incomp les",
         ),
         Required("partitioner", default="scotch"): Any("metis", "scotch"),
+        Required("cell reordering", default={"rcm": False}): {
+            Required("rcm", default=False): bool,
+            Required("sloan", default=False): bool,
+            Required("sfc", default=True): bool,
+            Required("sfc curve", default="hilbert"): Any("hilbert", "morton"),
+            Required("face sort", default=True): bool,
+        },
         Required("safe", default=False): bool,
         Required("time marching", default={}): dict,
         "mesh transform matrix": np.ndarray,
@@ -1079,6 +1202,7 @@ def validate(d: dict, case_name: str) -> dict:
             Required("number of additional overset active layers", default=0): All(
                 Coerce(int), Range(min=0)
             ),
+            Required("verbose logging", default=False): bool,
         },
         "reference": str,
         Required("report", default={}): dict,
@@ -1090,6 +1214,7 @@ def validate(d: dict, case_name: str) -> dict:
             Required("gamma", default=1.4): Number(),
             Required("turbulent prandtl no", default=0.9): Number(),
             "gravity": Vector3d,
+            "thermal expansion coeff": Number(),
         },
         "zone_id_to_name": dict,
         "variable_name_alias": dict,
@@ -1110,10 +1235,20 @@ def validate(d: dict, case_name: str) -> dict:
 
     if "time marching" in d:
         if "scheme" in d["time marching"]:
-            if d["time marching"]["scheme"].get("name", "euler") == "implicit euler":
+            if d["time marching"]["scheme"].get("name", "euler") in (
+                "implicit euler",
+                "lu-sgs",
+            ):
                 all_solver_schema.update(linear_solver_schema)
 
     if "modal model" in d or "fsi" in d:
+        all_solver_schema.update(linear_solver_schema)
+
+    if any(
+        isinstance(d[key], dict) and d[key].get("type", "rbf").startswith("rbf")
+        for key in d
+        if key.startswith("tr_")
+    ):
         all_solver_schema.update(linear_solver_schema)
 
     mesh_transform = True
@@ -1568,6 +1703,7 @@ def validate(d: dict, case_name: str) -> dict:
             "reference point": Vector3d,
             "reference pressure": Number(),
             Required("dimensional", default=False): bool,
+            Required("inertial frame", default=True): bool,
         }
     )
 

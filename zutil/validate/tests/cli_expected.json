@@ -52,12 +52,12 @@
  "legacy:json": {
   "rc": 1,
   "stderr": "",
-  "stdout": "{\"valid\": false, \"errors\": [{\"nodes\": [], \"field_name\": \"\", \"display_message\": \"Legacy configuration detected (Config Version 0).\\n  'buoyancy_cavity.py' also has legacy validation errors:\\n     extra keys not allowed @ data['incomp viscous']['solve energy']\\n  Please update to 'config_version: 2'. Fix the errors above, then convert it with: update_input buoyancy_cavity.py\", \"message\": \"Legacy configuration detected (Config Version 0).\\n  'buoyancy_cavity.py' also has legacy validation errors:\\n     extra keys not allowed @ data['incomp viscous']['solve energy']\\n  Please update to 'config_version: 2'. Fix the errors above, then convert it with: update_input buoyancy_cavity.py\", \"field_path\": \"\", \"anchor\": null, \"severity\": \"error\"}], \"warnings\": []}\n"
+  "stdout": "{\"valid\": false, \"errors\": [{\"nodes\": [], \"field_name\": \"\", \"display_message\": \"Legacy configuration detected (Config Version 0).\\n  'legacy_error.py' also has legacy validation errors:\\n     expected bool for dictionary value @ data['incomp viscous']['solve energy']\\n  Please update to 'config_version: 2'. Fix the errors above, then convert it with: update_input legacy_error.py\", \"message\": \"Legacy configuration detected (Config Version 0).\\n  'legacy_error.py' also has legacy validation errors:\\n     expected bool for dictionary value @ data['incomp viscous']['solve energy']\\n  Please update to 'config_version: 2'. Fix the errors above, then convert it with: update_input legacy_error.py\", \"field_path\": \"\", \"anchor\": null, \"severity\": \"error\"}], \"warnings\": []}\n"
  },
  "legacy:text": {
   "rc": 1,
-  "stderr": "Configuration error: Legacy configuration detected (Config Version 0).\n  'buoyancy_cavity.py' also has legacy validation errors:\n     extra keys not allowed @ data['incomp viscous']['solve energy']\n  Please update to 'config_version: 2'. Fix the errors above, then convert it with: update_input buoyancy_cavity.py\n",
-  "stdout": "Validating zCFD configuration: testcases/testcases/cavity/buoyancy_cavity.py\n"
+  "stderr": "Configuration error: Legacy configuration detected (Config Version 0).\n  'legacy_error.py' also has legacy validation errors:\n     expected bool for dictionary value @ data['incomp viscous']['solve energy']\n  Please update to 'config_version: 2'. Fix the errors above, then convert it with: update_input legacy_error.py\n",
+  "stdout": "Validating zCFD configuration: zutil/zutil/validate/tests/decks/legacy_error.py\n"
  },
  "missing_file:json": {
   "rc": 1,

@@ -154,7 +154,7 @@ class IncompressibleLinearSolverOptions(LinearSolverOptions):
         },
         title="Momentum",
         description=(
-            "PETSc options for the SIMPLE momentum predictor (block-3) solver. "
+            "PETSc options for the SIMPLE momentum predictor, solved once per velocity component. "
             "simpleFoam's U entry: BiCGStab + ILU to relTol 0.1. The under-relaxed "
             "momentum matrix is strongly diagonally dominant, so this is a few iterations"
         ),
@@ -251,6 +251,14 @@ class SolverSettingsPropertiesModel(BaseModel):
         title="Safe",
         description="Enable safe mode for extra checks and diagnostics.",
         updatable=True,
+    )
+    verbose: bool = zCFD_Field(
+        default=False,
+        title="Verbose",
+        description=(
+            "Write extra detail to the log. Each report block and the "
+            "end-of-run summary break the mapping time down into its phases."
+        ),
     )
     cell_reordering: CellReorderingOptions = zCFD_Field(
         default_factory=CellReorderingOptions,

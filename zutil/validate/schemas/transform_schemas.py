@@ -63,21 +63,7 @@ class TransformsModel(BaseModel):
         return arr
 
 
-# RBF function categories
-rbf_function_types = Literal[
-    "tps",
-    "thin_plate_spline",
-    "multiquadric",
-    "inverse_multiquadric",
-    "gaussian",
-    "linear",
-    "cubic",
-    "quintic",
-    "c0",
-    "c2",
-    "c4",
-    "c6",
-]
+rbf_function_types = Literal["tps", "gaussian", "c0", "c2", "c4"]
 
 
 class TransformBase(BaseModel):
@@ -138,6 +124,10 @@ class RBFTransformConfig(MeshDeformationConfig):
         description="Fraction of points to use as base points. "
         "1.0 = full RBF, < 1.0 = multiscale RBF.",
     )
+
+    @field_validator("basis", mode="before")
+    def alias_thin_plate_spline(cls, v):
+        return "tps" if v == "thin_plate_spline" else v
 
 
 class IDWTransformConfig(MeshDeformationConfig):

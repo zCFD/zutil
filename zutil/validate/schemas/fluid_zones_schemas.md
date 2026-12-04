@@ -50,6 +50,7 @@ guide: /guide/choosing/choosing-a-fluid-zone-model#selecting-cells
 
 fingerprint: pending
 guide: /guide/setting-up/python-functions-in-the-deck#momentum-source-function
+was: reference/model/fluid-zones/momentum#source
 
 ## kind
 
@@ -103,12 +104,20 @@ what: For a fixed controller the user must specify an angular velocity and blade
 what: Sets pitch and rotational speed by interpolating `pitch_schedule` and `speed_schedule` tables against the reference wind speed, and stops the rotor outside their range.
 when: Not available from a validated deck, as the schema does not accept `pitch_schedule` or `speed_schedule`.
 
+## tip_speed_ratio
+
+was: reference/model/fluid-zones/disc#tip-speed-ratio
+
 # TurbineGeometry
 
 ## normal
 
 fingerprint: pending
 guide: /guide/choosing/choosing-a-fluid-zone-model#actuator-discs
+
+## outer_radius
+
+was: reference/model/fluid-zones/disc#disc-area
 
 # TurbineModel
 
@@ -124,6 +133,10 @@ what: A simple turbine model, which averages the performance of the turbine over
 ### bet
 
 what: A blade element model, which adds the blade/aerofoil description.
+
+## thrust_coefficient
+
+was: reference/model/fluid-zones/disc#thrust-coefficient
 
 ## kind
 
@@ -183,7 +196,7 @@ when: No effect at present; use `acos-fit`.
 ### f-fit
 
 what: Scales sectional lift and drag by an empirical fit that departs from one only close to the tip.
-when: A `bet` model that needs a correction limited to the last few per cent of span.
+when: A `bet` model that needs a correction limited to the last few percent of span.
 
 ### rstar
 
@@ -201,6 +214,10 @@ guide: /guide/choosing/choosing-a-fluid-zone-model#actuator-discs
 
 fingerprint: pending
 guide: /guide/choosing/choosing-a-fluid-zone-model#selecting-cells
+
+## u_ref
+
+was: reference/model/fluid-zones/disc#reference-density
 
 # PorousMediaZone
 

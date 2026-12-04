@@ -6,6 +6,7 @@ from pydantic import (
     WrapValidator,
     field_serializer,
     field_validator,
+    model_validator,
 )
 from pydantic_core.core_schema import (
     SerializerFunctionWrapHandler,
@@ -288,8 +289,8 @@ class RungeKuttaScheme(BaseModel):
         title="Name",
         description="Pseudo-time integration scheme: runge kutta = multi-stage explicit",
     )
-    stage: Optional[Literal[1, 3, 4, 5, "rk third order tvd"]] = zCFD_Field(
-        default=None,
+    stage: Literal[1, 3, 4, 5, "rk third order tvd"] = zCFD_Field(
+        default=5,
         title="Stage",
         description=(
             "Runge-Kutta stage configuration. Constrained to the schemes the "
@@ -297,6 +298,64 @@ class RungeKuttaScheme(BaseModel):
             "order tvd' (three-stage TVD), 4 (four stage), or 5 (five stage)."
         ),
     )
+
+
+ADAPTIVE_CFL_DESCRIPTION = (
+    "Let the solver choose the CFL of each pseudo-time step from how the last steps went. The "
+    "CFL starts at 'adaptive cfl start', or at the ramp when that is unset, and grows by 20% a "
+    "productive step up to 'cfl' or 'adaptive cfl max'; a CFL ramp, if one is given, still "
+    "caps it. A step fails on a non-finite residual or update, a failed linear solve, or a "
+    "residual more than ten times the median of the last ten steps; under implicit euler that "
+    "update is discarded, and a diverged linear solve no longer stops the run. A failure after "
+    "ten productive steps cuts the CFL by 30%, and one sooner than that cuts it to a tenth. "
+    "The CFL is also cut by 30% when the median residual of the last ten steps exceeds that "
+    "of the ten before by more than half, or when the update must be cut below a tenth to "
+    "keep the density, total energy and internal energy changes within 20%. Under mf-gmres a linear solve that "
+    "leaves ||b - A dq|| above ||b|| is a failure, and one that stagnates (||b - A dq|| / "
+    "||b|| of 0.99 or more) cuts the CFL by 30%. Under implicit euler a stagnated linear "
+    "solve never cuts the CFL; it only stops it growing past the ramp, and an update that "
+    "leaves ||b - A dq|| above ||b|| is discarded and cuts the CFL by 30%. After a cut the "
+    "CFL regrows freely to 70% of the value that failed and then returns towards it by 2% a "
+    "step, a rate that doubles every twenty productive steps. Each further failure at about "
+    "that value halves the starting rate, down to 0.125% a step, so the CFL settles under a "
+    "limit it keeps meeting; once it runs 20% clear of the last failure it grows by 20% a "
+    "step again. While the median residual is up by 10% to half the CFL grows at that "
+    "slower rate. Updates larger than 20% are scaled back to 20% and a non-finite update is "
+    "discarded. Off by default."
+)
+ADAPTIVE_CFL_MAX_DESCRIPTION = (
+    "Largest CFL the adaptive control may reach. While a CFL ramp is active it takes "
+    "precedence and the CFL never exceeds the ramp. Once the ramp reaches 'cfl', or with no "
+    "ramp, the CFL grows by 20% a productive step up to this value. A value below the ramp "
+    "caps it there. The turbulence CFL never exceeds its own ramp."
+)
+ADAPTIVE_CFL_START_DESCRIPTION = (
+    "CFL of the first step under adaptive control, which then raises it without a CFL ramp. "
+    "It applies again on a restart. Unset, the control starts at the ramp, or at 'cfl' with "
+    "no ramp."
+)
+ADAPTIVE_CFL_MIN_DESCRIPTION = (
+    "Smallest CFL the adaptive control may use. A cut that would take the CFL below it stops "
+    "the run, since a case that needs so small a CFL has a stability problem a smaller step "
+    "does not cure. A ramp still below this value does not stop the run. Unset, the CFL is "
+    "held at a thousandth of the ramp and the run continues."
+)
+
+
+def _check_adaptive_cfl_order(scheme: Any) -> Any:
+    low, start, high = (
+        scheme.adaptive_cfl_min,
+        scheme.adaptive_cfl_start,
+        scheme.adaptive_cfl_max,
+    )
+    for below, above, names in (
+        (low, start, "'adaptive cfl min' must not exceed 'adaptive cfl start'"),
+        (start, high, "'adaptive cfl start' must not exceed 'adaptive cfl max'"),
+        (low, high, "'adaptive cfl min' must not exceed 'adaptive cfl max'"),
+    ):
+        if below is not None and above is not None and below > above:
+            raise ValueError(names)
+    return scheme
 
 
 class ImplicitEulerScheme(BaseModel):
@@ -320,6 +379,41 @@ class ImplicitEulerScheme(BaseModel):
         ),
         advanced=True,
     )
+    adaptive_cfl: Optional[bool] = zCFD_Field(
+        default=None,
+        title="Adaptive CFL",
+        description=ADAPTIVE_CFL_DESCRIPTION,
+        advanced=True,
+    )
+    adaptive_cfl_max: ConditionalOptional[  # type: ignore[valid-type]
+        float, When({"<self>.adaptive_cfl": (True,)})
+    ] = zCFD_Field(
+        default=None,
+        gt=0.0,
+        title="Adaptive CFL Maximum",
+        description=ADAPTIVE_CFL_MAX_DESCRIPTION,
+        advanced=True,
+    )
+    adaptive_cfl_start: ConditionalOptional[  # type: ignore[valid-type]
+        float, When({"<self>.adaptive_cfl": (True,)})
+    ] = zCFD_Field(
+        default=None,
+        gt=0.0,
+        title="Adaptive CFL Start",
+        description=ADAPTIVE_CFL_START_DESCRIPTION,
+        advanced=True,
+    )
+    adaptive_cfl_min: ConditionalOptional[  # type: ignore[valid-type]
+        float, When({"<self>.adaptive_cfl": (True,)})
+    ] = zCFD_Field(
+        default=None,
+        gt=0.0,
+        title="Adaptive CFL Minimum",
+        description=ADAPTIVE_CFL_MIN_DESCRIPTION,
+        advanced=True,
+    )
+
+    _adaptive_cfl_order = model_validator(mode="after")(_check_adaptive_cfl_order)
 
 
 class LUSGSScheme(BaseModel):
@@ -339,7 +433,10 @@ class LUSGSScheme(BaseModel):
         default=None,
         gt=0,
         title="Sub Iterations",
-        description="Number of LU-SGS/DP-LUR sweeps per pseudo-time step",
+        description=(
+            "Number of LU-SGS/DP-LUR sweeps per pseudo-time step, for the mean flow and the "
+            "turbulence equations alike"
+        ),
         advanced=True,
     )
     over_relaxation: Optional[float] = zCFD_Field(
@@ -347,16 +444,6 @@ class LUSGSScheme(BaseModel):
         gt=0.0,
         title="Over Relaxation",
         description="Diagonal over-relaxation factor for the LU-SGS/DP-LUR sweeps",
-        advanced=True,
-    )
-    turbulence_solver: Optional[Literal["amg", "point-implicit"]] = zCFD_Field(
-        default=None,
-        title="Turbulence Solver",
-        description=(
-            "Linear solver for the turbulence equations under LU-SGS. 'amg' keeps the "
-            "assembled AMG solve; 'point-implicit' uses the matrix-free sweep. The C++ "
-            "default when unset is 'point-implicit'."
-        ),
         advanced=True,
     )
 
@@ -416,10 +503,10 @@ class MFGMRESScheme(BaseModel):
         default=None,
         title="Preconditioner",
         description=(
-            "'block jacobi' inverts the exact analytic 5x5 block diagonal. 'lu-sgs' uses "
-            "linearised symmetric Gauss-Seidel sweeps. 'lu-sgs nonlinear' uses the stock "
-            "unlinearised sweep and REQUIRES flexible=true, since it is not a linear "
-            "operator and plain GMRES cannot converge with it."
+            "'lu-sgs' (default) uses linearised symmetric Gauss-Seidel sweeps. 'block jacobi' "
+            "inverts the exact analytic 5x5 block diagonal, which it stores. 'lu-sgs "
+            "nonlinear' uses the stock unlinearised sweep and REQUIRES flexible=true, since "
+            "it is not a linear operator and plain GMRES cannot converge with it."
         ),
         advanced=True,
     )
@@ -427,19 +514,22 @@ class MFGMRESScheme(BaseModel):
         default=None,
         gt=0,
         title="Preconditioner Sweeps",
-        description="Symmetric Gauss-Seidel sweeps per preconditioner application (lu-sgs only)",
+        description=(
+            "Sweeps per lu-sgs preconditioner application, counted as for the lu-sgs solver's "
+            "'sub iterations': on the host each sweep is a forward and a backward Gauss-Seidel "
+            "pass, on a GPU one Jacobi pass"
+        ),
         advanced=True,
     )
     orthogonalisation: Optional[Literal["mgs", "cgs2"]] = zCFD_Field(
         default=None,
         title="Arnoldi Orthogonalisation",
         description=(
-            "How the Krylov basis is orthogonalised. 'mgs' (default) is modified Gram-Schmidt, "
-            "matching AMGX's gmres/fgmres and so directly comparable with the implicit euler "
-            "benchmark. 'cgs2' is classical Gram-Schmidt with one reorthogonalisation pass and "
-            "batched reductions: it reduces the reduction round trips per restart cycle from "
-            "O(m^2) to O(m) at the cost of twice the vector work, which is only expected to pay "
-            "at high rank counts where each reduction is a real collective."
+            "How the Krylov basis is orthogonalised. 'cgs2' (default) is classical Gram-Schmidt "
+            "with one reorthogonalisation pass and batched reductions: two global reductions "
+            "per iteration instead of one per basis vector, at twice the vector work. 'mgs' is "
+            "modified Gram-Schmidt, matching AMGX's gmres/fgmres and so directly comparable "
+            "with the implicit euler benchmark."
         ),
         advanced=True,
     )
@@ -454,26 +544,14 @@ class MFGMRESScheme(BaseModel):
         ),
         advanced=True,
     )
-    turbulence_solver: Optional[Literal["amg", "point-implicit"]] = zCFD_Field(
-        default=None,
-        title="Turbulence Solver",
-        description=(
-            "Linear solver for the turbulence equations. mf-gmres is MEAN-FLOW ONLY: the "
-            "turbulence matrix is always assembled, and this chooses how it is solved. "
-            "'point-implicit' uses matrix-free sweeps on it, 'amg' the assembled AMG solve. "
-            "The C++ default when unset is 'point-implicit', except where the backend forces "
-            "amg (a CUDA build running host-only, or HIP)."
-        ),
-        advanced=True,
-    )
     turbulence_sweeps: Optional[int] = zCFD_Field(
         default=None,
         gt=0,
         title="Turbulence Sweeps",
         description=(
-            "Sweeps for the point-implicit turbulence solve. Deliberately NOT called "
-            "'sub iterations': that name belongs to the lu-sgs solver, and confusing it with "
-            "'preconditioner sweeps' (which tunes the MEAN-FLOW preconditioner) would be easy."
+            "Sweeps of the matrix-free point-implicit turbulence solve. It is named apart from "
+            "'sub iterations', which belongs to the lu-sgs solver, and from 'preconditioner "
+            "sweeps', which tunes the mean-flow preconditioner."
         ),
         advanced=True,
     )
@@ -486,6 +564,41 @@ class MFGMRESScheme(BaseModel):
         ),
         advanced=True,
     )
+    adaptive_cfl: Optional[bool] = zCFD_Field(
+        default=None,
+        title="Adaptive CFL",
+        description=ADAPTIVE_CFL_DESCRIPTION,
+        advanced=True,
+    )
+    adaptive_cfl_max: ConditionalOptional[  # type: ignore[valid-type]
+        float, When({"<self>.adaptive_cfl": (True,)})
+    ] = zCFD_Field(
+        default=None,
+        gt=0.0,
+        title="Adaptive CFL Maximum",
+        description=ADAPTIVE_CFL_MAX_DESCRIPTION,
+        advanced=True,
+    )
+    adaptive_cfl_start: ConditionalOptional[  # type: ignore[valid-type]
+        float, When({"<self>.adaptive_cfl": (True,)})
+    ] = zCFD_Field(
+        default=None,
+        gt=0.0,
+        title="Adaptive CFL Start",
+        description=ADAPTIVE_CFL_START_DESCRIPTION,
+        advanced=True,
+    )
+    adaptive_cfl_min: ConditionalOptional[  # type: ignore[valid-type]
+        float, When({"<self>.adaptive_cfl": (True,)})
+    ] = zCFD_Field(
+        default=None,
+        gt=0.0,
+        title="Adaptive CFL Minimum",
+        description=ADAPTIVE_CFL_MIN_DESCRIPTION,
+        advanced=True,
+    )
+
+    _adaptive_cfl_order = model_validator(mode="after")(_check_adaptive_cfl_order)
 
 
 def _default_scheme_name(v: Any, default: str = "runge kutta") -> Any:
@@ -558,11 +671,11 @@ class InnerConvergence(BaseModel):
         updatable=True,
         title="Target Orders",
         description=(
-            "Orders of magnitude the worst selected residual measure must fall "
-            "within the current real time step before it is called converged: "
-            "the InnerRatio diagnostic for the compressible solver, the "
-            "reported residual itself (InnerDrop) for the incompressible "
-            "solver. Scale free in both, so one value carries between cases. "
+            "Orders of magnitude the worst selected reported residual must fall "
+            "within the current real time step before it is called converged "
+            "(InnerDrop): the RMS of R(Q) for the compressible solver, the "
+            "normalised linear system residual for the incompressible solver. "
+            "Scale free, so one value carries between cases. "
             "0 or less disables this test."
         ),
     )
@@ -788,7 +901,17 @@ class SimpleScheme(_IncompressibleSchemeBase):
         title="Pressure Relax",
         description=(
             "Explicit pressure under-relaxation factor (alpha_p) for "
-            "p += alpha_p * p'. The solver default is 0.3"
+            "p += alpha_p * p'. The solver default is 0.3, or 1 with consistent"
+        ),
+        advanced=True,
+    )
+    consistent: Optional[bool] = zCFD_Field(
+        default=None,
+        title="Consistent (SIMPLEC)",
+        description=(
+            "SIMPLEC: the pressure correction uses V / (a_P/alpha_u - sum|a_nb|) "
+            "in place of SIMPLE's alpha_u V / a_P, so it needs no pressure "
+            "under-relaxation. Requires implicit_relax below 1"
         ),
         advanced=True,
     )
@@ -807,9 +930,23 @@ class SimpleScheme(_IncompressibleSchemeBase):
         default=None,
         gt=0.0,
         title="Pressure Correction Limit",
-        description="Limit factor applied to the pressure correction",
+        description=(
+            "Bounds |p'| to this factor times the reference dynamic pressure each outer "
+            "iteration. Where it acts the corrected flux no longer satisfies continuity, "
+            "so a run that keeps reaching it cannot converge. Beside a resolved wall p' "
+            "legitimately exceeds the dynamic pressure by orders of magnitude"
+        ),
         advanced=True,
     )
+
+    @model_validator(mode="after")
+    def _consistent_needs_relaxation(self):
+        if self.consistent and self.implicit_relax >= 1.0:
+            raise ValueError(
+                "consistent (SIMPLEC) needs implicit_relax below 1: at 1 the "
+                "SIMPLEC coefficient V / (a_P - sum|a_nb|) is unbounded"
+            )
+        return self
 
 
 IncompressibleScheme = Annotated[

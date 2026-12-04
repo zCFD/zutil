@@ -83,6 +83,7 @@ def test_module_contract():
             "report",
             "units",
             "partitioner",
+            "cell reordering",
             "safe",
             "linear solver options",
             "mesh quality remediation angle threshold",
@@ -566,3 +567,73 @@ def test_open_question_6_names_that_differ_only_in_case_keep_labels():
     base = OUT + ("report", "mass flow")
     assert base + ("MF_1", "zones") in c.v2
     assert base + ("MF_2", "zones") in c.v2
+
+
+def test_o1_solver_cycle_and_global_node_ids_move_to_solution():
+    c = convert(
+        {"write output": {"output solver cycle": True, "global node ids": False}}
+    )
+    assert c.unclaimed() == []
+    model = validated_output(c)
+    assert model.solution.output_solver_cycle is True
+    assert model.solution.global_node_ids is False
+
+
+def test_o8_force_inertial_frame_moves():
+    deck = {
+        "report": {
+            "frequency": 1,
+            "forces": {"FR_1": {"name": "wing", "zone": [3], "inertial frame": False}},
+        }
+    }
+    c = convert(deck)
+    assert c.unclaimed() == []
+    base = OUT + ("report", "forces", "FR_1")
+    assert evaluate(c.v2[base + ("inertial frame",)]) is False
+    validated_output(c)
+
+
+def test_g5_cell_reordering_moves_to_solver_settings():
+    reordering = {
+        "rcm": False,
+        "sloan": False,
+        "sfc": True,
+        "sfc curve": "morton",
+        "face sort": False,
+    }
+    c = convert({"cell reordering": reordering})
+    assert c.unclaimed() == []
+    fragment = nest(c)["solver"]["solver settings"]
+    assert fragment["cell reordering"] == reordering
+    model = SolverSettingsPropertiesModel.model_validate(
+        replace_spaces_in_keys({"type": "compressible", **fragment})
+    )
+    assert model.cell_reordering.sfc_curve == "morton"
+
+
+SIMPLE_LINEAR = {
+    "momentum": {"-ksp_type": "bcgs"},
+    "pressure correction": {"-ksp_type": "cg"},
+}
+
+
+def test_g4_simple_linear_solver_blocks_move_on_a_simple_deck():
+    deck = {
+        "equations": "incomp viscous",
+        "incomp viscous": {"scheme": "simple"},
+        "linear solver options": SIMPLE_LINEAR,
+    }
+    c = convert(deck)
+    assert [lf for lf in c.unclaimed() if lf.path[0] == "linear solver options"] == []
+    fragment = nest(c)["solver"]["solver settings"]["linear solver options"]
+    assert fragment == SIMPLE_LINEAR
+    IncompressibleLinearSolverOptions.model_validate(replace_spaces_in_keys(fragment))
+
+
+def test_g4_simple_linear_solver_blocks_are_dropped_on_a_coupled_deck():
+    deck = {"equations": "incomp viscous", "linear solver options": SIMPLE_LINEAR}
+    c = convert(deck)
+    assert SETTINGS + ("linear solver options", "momentum", "-ksp_type") not in c.v2
+    gone = [d for d in c.dispositions if d.v1_path[0] == "linear solver options"]
+    assert {d.kind for d in gone} == {"dropped"}
+    assert all("simple" in d.reason for d in gone)

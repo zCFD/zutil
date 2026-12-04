@@ -17,7 +17,13 @@ class FluidModelBase(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     material: str = zCFD_Field(
-        default="ideal gas", title="Material", description="Fluid material model"
+        default="ideal gas",
+        title="Material",
+        description=(
+            "A name for the fluid. The solver does not read it: every fluid is "
+            "an ideal gas with the gamma, gas constant, Sutherland's constant and "
+            "Prandtl number given here."
+        ),
     )
     gamma: float = zCFD_Field(
         default=1.4, gt=1.0, title="Gamma", description="Ratio of specific heats Cp/Cv"

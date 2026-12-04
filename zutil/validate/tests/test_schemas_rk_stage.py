@@ -31,9 +31,13 @@ class TestRKStageConstrained:
         with pytest.raises(ValidationError):
             RungeKuttaScheme(name="runge kutta", stage=stage)
 
-    def test_stage_still_optional(self):
+    def test_stage_defaults_to_five(self) -> None:
         scheme = RungeKuttaScheme(name="runge kutta")
-        assert scheme.stage is None
+        assert scheme.stage == 5
+
+    def test_explicit_none_stage_rejected(self) -> None:
+        with pytest.raises(ValidationError):
+            RungeKuttaScheme(name="runge kutta", stage=None)
 
     def test_stage_has_no_effect_under_euler(self):
         """euler is single-stage by construction; 'stage' is accepted (see

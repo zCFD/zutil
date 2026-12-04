@@ -26,7 +26,7 @@ guide: /guide/choosing/choosing-a-wall-model#rough-compressible-walls
 
 ## kind
 
-fingerprint: 68546b9d604f
+fingerprint: 7b5a5fa9c82c
 guide: /guide/choosing/choosing-a-wall-model#kind
 demo: plate-wall-kind
 
@@ -170,6 +170,12 @@ guide: /guide/working-with/trimming-to-a-target
 
 fingerprint: 5906483590af
 guide: /guide/choosing/choosing-boundary-conditions#inflow
+
+# PressureInflowBoundary
+
+## total pressure ratio
+
+was: reference/model/boundary-conditions/inflow#static-pressure-ratio
 
 # OutflowBoundaryBase
 

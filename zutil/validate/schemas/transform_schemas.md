@@ -24,8 +24,8 @@ when: Rarely; `c2` gives a smoother deformation with the same sparsity.
 
 ### c4
 
-what: Selects a Wendland C4 function, but the matrix assembly and the volume deformation evaluate `c2`, so the interpolation is inconsistent.
-when: Not at present; use `c2`.
+what: A Wendland C4 function that is zero beyond `support_radius`; the deformation is smoother than with `c2`.
+when: Where a smoother deformation than `c2` gives is wanted, with the same sparsity.
 
 ### gaussian
 
@@ -36,41 +36,6 @@ when: Small surfaces only, as the dense system grows with the square of the numb
 
 what: A thin-plate spline in the distance scaled by `support_radius`; it is never zero, so the system is dense.
 when: Small surfaces where a global, smooth deformation is wanted.
-
-### thin_plate_spline
-
-what: Not implemented under this name; the run stops with an unknown-basis error.
-when: Never; the thin-plate spline is `tps`.
-
-### multiquadric
-
-what: Not implemented; the run stops with an unknown-basis error.
-when: Never; use `c2`.
-
-### inverse_multiquadric
-
-what: Not implemented; the run stops with an unknown-basis error.
-when: Never; use `c2`.
-
-### linear
-
-what: Not implemented; the run stops with an unknown-basis error.
-when: Never; use `c2`.
-
-### cubic
-
-what: Not implemented; the run stops with an unknown-basis error.
-when: Never; use `c2`.
-
-### quintic
-
-what: Not implemented; the run stops with an unknown-basis error.
-when: Never; use `c2`.
-
-### c6
-
-what: Not implemented; the run stops with an unknown-basis error.
-when: Never; use `c2`.
 
 ## base point fraction
 

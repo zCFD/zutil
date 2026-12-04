@@ -9,9 +9,9 @@ from zutil.validate.schemas.base_types import (
 from zutil.validate.schemas.convergence_schemas import EXPLICIT_SCHEME_NAMES
 from zutil.validate.schemas.time_settings_schemas import APPLIES_WITH_PSEUDO_TIME
 
-# Order types for different solvers. "central" is incompressible-only:
+# Order types for different solvers. "central" and "skew_symmetric" are incompressible-only:
 # FVCompressibleNumericalSchemeBase narrows to compressible_order_types below.
-order_types = Literal["first", "second", "euler_second", "central"]
+order_types = Literal["first", "second", "euler_second", "central", "skew_symmetric"]
 compressible_order_types = Literal["first", "second", "euler_second"]
 
 # "symmetric ratio" is the 1D function formerly named "barth jespersen";
@@ -45,11 +45,10 @@ inviscid_flux_scheme_types = Literal[
     "roe", "hllc", "roe low-diss", "hllc low-diss", "rusanov"
 ]
 
-# Precondition types
-precondition_types = Literal[True, False, "low speed", "matrix"]
-
 # Roe low-dissipation sensor types
 roe_low_dissipation_sensor_types = Literal["FD", "NTS", "DES", "NONE"]
+
+low_dissipation_central_types = Literal["average", "keep"]
 
 # Roe low-dissipation sensor parameter (field used to compute the sensor)
 roe_low_dissipation_sensor_parameter_types = Literal[
@@ -136,7 +135,12 @@ class FVNumericalSchemeBase(BaseModel):
     order: order_types = zCFD_Field(
         default="second",
         title="Spatial Order",
-        description="Spatial order of accuracy (central is incompressible only)",
+        description=(
+            "Spatial order of accuracy. central and skew_symmetric are incompressible "
+            "only; skew_symmetric interpolates the convected velocity, the face flux "
+            "and the pressure gradient at the face midpoint, so convection conserves "
+            "kinetic energy"
+        ),
         updatable=True,
     )
 
@@ -200,7 +204,7 @@ class FVNumericalSchemeBase(BaseModel):
         description="Gradient calculation method (green-gauss or least-squares)",
         advanced=True,
     )
-    reconstruction: Optional[Literal["muscl", "umuscl", "lpumuscl"]] = zCFD_Field(
+    reconstruction: Optional[Literal["muscl", "umuscl"]] = zCFD_Field(
         default="muscl",
         title="Reconstruction Method",
         description="Reconstruction method for MUSCL-type schemes",
@@ -307,16 +311,9 @@ class FVCompressibleNumericalSchemeBase(FVNumericalSchemeBase):
         advanced=True,
     )
 
-    roe_entropy_fix_coefficient: Optional[float] = zCFD_Field(
-        default=0.001,
-        ge=0,
-        title="Roe Entropy Fix Coefficient",
-        description="Roe entropy fix coefficient for low-dissipation scheme",
-        advanced=True,
-    )
     roe_dissipation_sensor_minimum: Optional[float] = zCFD_Field(
         default=None,
-        ge=0.05,
+        ge=0.0,
         le=1.0,
         title="Roe Dissipation Sensor Min",
         description="Minimum value for Roe dissipation sensor (prevents excessive dissipation reduction)",
@@ -329,6 +326,13 @@ class FVCompressibleNumericalSchemeBase(FVNumericalSchemeBase):
         default=None,
         title="Roe Low-Dissipation Sensor Parameter",
         description="Field used to compute the Roe low-dissipation sensor",
+        advanced=True,
+    )
+
+    low_dissipation_central: Optional[low_dissipation_central_types] = zCFD_Field(
+        default=None,
+        title="Low-Dissipation Central Flux",
+        description="Central flux the low-dissipation schemes blend towards where the sensor lowers the dissipation",
         advanced=True,
     )
 
@@ -364,13 +368,7 @@ class FVCompressibleEulerNumericalScheme(FVCompressibleNumericalSchemeBase):
 class FVCompressibleViscousNumericalScheme(FVCompressibleNumericalSchemeBase):
     """Numerical scheme for compressible viscous equations."""
 
-    viscous_time_step_factor: Optional[float] = zCFD_Field(
-        default=1.0,
-        gt=0,
-        title="Viscous Time Step Factor",
-        description="Time step scaling for viscous terms",
-        advanced=True,
-    )
+    pass
 
 
 class FVCompressibleRANSNumericalScheme(FVCompressibleViscousNumericalScheme):
@@ -398,26 +396,13 @@ class FVCompressibleLESNumericalScheme(FVCompressibleViscousNumericalScheme):
 class FVIncompressibleViscousNumericalScheme(FVIncompressibleNumericalSchemeBase):
     """Numerical scheme for incompressible viscous equations."""
 
-    viscous_time_step_factor: Optional[float] = zCFD_Field(
-        default=1.0,
-        gt=0,
-        title="Viscous Time Step Factor",
-        description="Time step scaling for viscous terms",
-    )
+    pass
 
 
 class FVIncompressibleRANSNumericalScheme(FVIncompressibleViscousNumericalScheme):
     """Numerical scheme for incompressible RANS equations."""
 
-    turbulence_limiter: Optional[turbulence_limiter_types] = zCFD_Field(
-        default=None,
-        title="Turbulence Limiter",
-        description=(
-            "Treatment of invalid turbulence variables after the solution "
-            "update: 'zero' clamps them to their floor, 'no update' reverts "
-            "the cell's turbulence state (default when unset)"
-        ),
-    )
+    pass
 
 
 class FVIncompressibleLESNumericalScheme(FVIncompressibleViscousNumericalScheme):

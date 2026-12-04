@@ -126,10 +126,6 @@ when: The default.
 
 what: The unstructured MUSCL of Burg, $u_f = u_L + (1-\kappa)\,\mathbf{r}\cdot\nabla u_L + \tfrac{\kappa}{2}(u_R - u_L)$ with $\kappa = 1/3$, scaled by the limiter.
 
-### lpumuscl
-
-what: Accepted, but the solver currently treats it as `muscl`.
-
 # FVCompressibleNumericalSchemeBase
 
 ## order
@@ -142,6 +138,11 @@ demo: shocktube-order
 
 fingerprint: pending
 guide: /guide/choosing/choosing-a-time-marching-scheme#multigrid
+
+## entropy_fix
+
+fingerprint: pending
+was: reference/solver/numerical-scheme#roe-entropy-fix-coefficient
 
 ## roe_low_dissipation_sensor
 
@@ -182,6 +183,20 @@ what: The shock sensor is the Ducros ratio $|\nabla\cdot\mathbf{u}| / (|\nabla\c
 ### velocity divergence/vorticity
 
 what: The same as `velocity`.
+
+## low_dissipation_central
+
+fingerprint: pending
+
+### average
+
+what: The central part is the average of the left and right fluxes.
+when: The default when unset.
+
+### keep
+
+what: The central part is the kinetic-energy and entropy preserving (KEEP) flux of Kuya, Totani & Kawai (2018), so the scheme tends to it where the sensor lowers the dissipation, and remains the plain `roe low-diss` or `hllc low-diss` flux where the dissipation is full. The implicit Jacobian is still that of the average.
+when: Scale-resolving simulations with `roe low-diss` or `hllc low-diss` and a low-dissipation sensor. It stays bounded with `roe_dissipation_sensor_minimum` set to 0, where the average flux gains spurious kinetic energy; any minimum above 0 adds an upwind dissipation that scales with the sound speed and quickly dominates at low Mach number.
 
 # MultigridConfig
 
